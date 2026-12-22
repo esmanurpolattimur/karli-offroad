@@ -58,9 +58,10 @@ function displace(geo: BufferGeometry, amount: number, seed: number, flatBottom:
   return geo;
 }
 
-export function makePineGeometry(): BufferGeometry {
+/** lod: true ise uzak görünüm için az üçgenli sürüm (aynı siluet ve renk). */
+export function makePineGeometry(lod = false): BufferGeometry {
   const parts: BufferGeometry[] = [];
-  const trunk = new CylinderGeometry(0.12, 0.2, 2.2, 6, 1);
+  const trunk = new CylinderGeometry(0.12, 0.2, 2.2, lod ? 4 : 6, 1);
   trunk.translate(0, 1.1, 0);
   parts.push(paint(trunk, new Color(0.11, 0.07, 0.045), new Color(0.6, 0.62, 0.66), 0.15, 1));
   const tiers = 5;
@@ -68,7 +69,7 @@ export function makePineGeometry(): BufferGeometry {
     const f = t / (tiers - 1);
     const r = 2.1 - f * 1.55;
     const h = 2.7 - f * 0.9;
-    const cone = new ConeGeometry(r, h, 9, 2, true);
+    const cone = new ConeGeometry(r, h, lod ? 5 : 9, lod ? 1 : 2, true);
     // Dalları sarkıt: alt halka biraz aşağı ve dalgalı
     const pos = cone.getAttribute('position');
     for (let i = 0; i < pos.count; i++) {
@@ -89,14 +90,14 @@ export function makePineGeometry(): BufferGeometry {
   return g;
 }
 
-export function makeRockGeometry(seed: number): BufferGeometry {
-  const g = displace(new IcosahedronGeometry(1, 2), 0.38, seed, true);
+export function makeRockGeometry(seed: number, lod = false): BufferGeometry {
+  const g = displace(new IcosahedronGeometry(1, lod ? 0 : 2), 0.38, seed, true);
   g.scale(1.25, 0.75, 1);
   return paint(g, new Color(0.11, 0.105, 0.1), new Color(0.84, 0.87, 0.93), 0.95, seed + 3);
 }
 
-export function makeBushGeometry(): BufferGeometry {
-  const g = displace(new IcosahedronGeometry(0.7, 1), 0.45, 77, true);
+export function makeBushGeometry(lod = false): BufferGeometry {
+  const g = displace(new IcosahedronGeometry(0.7, lod ? 0 : 1), 0.45, 77, true);
   g.scale(1.2, 0.7, 1.2);
   g.translate(0, 0.3, 0);
   return paint(g, new Color(0.05, 0.055, 0.03), new Color(0.85, 0.88, 0.93), 0.75, 78);
@@ -186,16 +187,29 @@ export function addVegetationColliders(world: RAPIER.World, v: VegetationPlaceme
 export class Vegetation {
   readonly group = new Group();
   private readonly meshes: InstancedMesh[] = [];
+  /** Parça başına ayrıntılı ve uzak sürüm; kameraya uzaklığa göre biri gösterilir. */
+  private readonly chunks: { hi: InstancedMesh; lo: InstancedMesh; lodDist: number }[] = [];
   readonly placement: VegetationPlacement;
 
   constructor(placement: VegetationPlacement) {
     this.placement = placement;
-    this.buildChunks(makePineGeometry(), placement.trees, true, 0.18);
-    this.buildChunks(makeRockGeometry(9), placement.rocks, true, 0.25);
-    this.buildChunks(makeBushGeometry(), placement.bushes, false, 0.3);
+    this.buildChunks(makePineGeometry(), makePineGeometry(true), placement.trees, true, 0.18, VEGETATION.treeLodDistance);
+    this.buildChunks(makeRockGeometry(9), makeRockGeometry(9, true), placement.rocks, true, 0.25, VEGETATION.rockLodDistance);
+    this.buildChunks(makeBushGeometry(), makeBushGeometry(true), placement.bushes, false, 0.3, VEGETATION.rockLodDistance);
   }
 
-  private buildChunks(geo: BufferGeometry, items: Placement[], castShadow: boolean, tintVar: number): void {
+  /** Her kare: parça merkezine (sınır küresine) uzaklığa göre ayrıntı düzeyi ve uzak kesme. */
+  update(cam: Vector3): void {
+    const far = VEGETATION.drawDistance;
+    for (const c of this.chunks) {
+      const sph = c.hi.boundingSphere!;
+      const d = Math.max(0, sph.center.distanceTo(cam) - sph.radius * 0.5);
+      c.hi.visible = d < c.lodDist;
+      c.lo.visible = !c.hi.visible && d < far;
+    }
+  }
+
+  private buildChunks(geo: BufferGeometry, loGeo: BufferGeometry, items: Placement[], castShadow: boolean, tintVar: number, lodDist: number): void {
     const mat = new MeshStandardMaterial({ vertexColors: true, roughness: 0.92, metalness: 0 });
     const chunk = VEGETATION.chunkSize;
     const buckets = new Map<string, Placement[]>();
@@ -240,6 +254,15 @@ export class Vegetation {
       mesh.receiveShadow = true;
       this.group.add(mesh);
       this.meshes.push(mesh);
+      // Uzak sürüm: aynı örnek matrisleri ve renkleri paylaşır; gölge düşürmez (gölge kamerası yakını kapsar)
+      const lo = new InstancedMesh(loGeo, mat, list.length);
+      lo.instanceMatrix = mesh.instanceMatrix;
+      lo.instanceColor = mesh.instanceColor;
+      lo.boundingSphere = mesh.boundingSphere;
+      lo.receiveShadow = true;
+      lo.visible = false;
+      this.group.add(lo);
+      this.chunks.push({ hi: mesh, lo, lodDist });
     }
   }
 

@@ -339,6 +339,40 @@ export class WheelParticles {
         this.acc[base + 3] += 30 * strength * b;
         const kind: SplashKind = water > mud && water > deep ? 'water' : mud >= deep ? 'mud' : 'snow';
         this.events.wheelSplash(kind, strength);
+        // Kaput üstüne kalkan dalga: tekerin önünden içe ve yukarı fırlar, araç içine sürer (~120 ms'de cama).
+        // Kalite bütçesiyle azaltılmaz: çamur sisteminin özü.
+        const n = Math.round(14 + 34 * strength);
+        const pk = kind === 'water' ? KIND_WATER : kind === 'mud' ? KIND_MUD : KIND_SNOW;
+        const c = pk === KIND_MUD ? MUD_COLORS[i % 3] : pk === KIND_WATER ? WATER_COLOR : SNOW_COLOR;
+        for (let k = 0; k < n; k++) {
+          const pool = pk === KIND_MUD && rnd() < 0.45 ? this.chunks : this.drops;
+          const sz = pool === this.chunks ? 0.035 + rnd() * 0.05 : 0.012 + rnd() * 0.016;
+          const px = hub[0] + wf[0] * r * 0.8;
+          const py = hub[1] + wf[1] * r * 0.8;
+          const pz = hub[2] + wf[2] * r * 0.8;
+          const keep = 0.45 + rnd() * 0.3;
+          const up = 3.2 + rnd() * 3.6;
+          const side = -out * (0.2 + rnd() * 1.4);
+          this.spawn(pool, pk, sz, 1.6 + rnd(), px, py, pz,
+            cv.x * keep + u[0] * up + s[0] * side, cv.y * keep + u[1] * up + s[1] * side, cv.z * keep + u[2] * up + s[2] * side, c, 0.35);
+        }
+        // Sol ön teker (sürücü tarafı): dış yanaktan yan cama doğru savrulan pay (cam açıksa yüze ulaşır)
+        if (out > 0) {
+          const m = Math.round(8 + 16 * strength);
+          for (let k = 0; k < m; k++) {
+            const pool = pk === KIND_MUD && rnd() < 0.5 ? this.chunks : this.drops;
+            const sz = pool === this.chunks ? 0.03 + rnd() * 0.04 : 0.012 + rnd() * 0.014;
+            const px = hub[0] + s[0] * 0.38 + wf[0] * r * 0.5;
+            const py = hub[1] + s[1] * 0.38 + wf[1] * r * 0.5;
+            const pz = hub[2] + s[2] * 0.38 + wf[2] * r * 0.5;
+            // ~0,3 sn'de 1,5 m geriye (cam hizasına) ve ~0,35 m içe: yan cam düzlemini cam yüksekliğinde keser
+            const keep = 0.55 + rnd() * 0.23;
+            const up = 4.0 + rnd() * 2.5;
+            const side = -(0.9 + rnd() * 1.3);
+            this.spawn(pool, pk, sz, 1.6 + rnd(), px, py, pz,
+              cv.x * keep + u[0] * up + s[0] * side, cv.y * keep + u[1] * up + s[1] * side, cv.z * keep + u[2] * up + s[2] * side, c, 0.3);
+          }
+        }
       }
       this.prevWet[i] = wet;
 

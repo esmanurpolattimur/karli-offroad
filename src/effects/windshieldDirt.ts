@@ -7,7 +7,6 @@ import {
   BufferGeometry,
   CustomBlending,
   DoubleSide,
-  FramebufferTexture,
   Group,
   HalfFloatType,
   LinearFilter,
@@ -229,13 +228,11 @@ export class WindshieldDirt implements GlassHitSink {
   private readonly rnd = mulberry32(31);
   private time = 0;
   readonly material: MeshStandardMaterial;
-  readonly sceneTex: FramebufferTexture;
   private readonly glassUniforms = {
     uMask: { value: null as Texture | null },
     uScene: { value: null as Texture | null },
     uInside: { value: 0 },
     uResolution: { value: new Vector2(1, 1) },
-    uExposure: { value: 1 },
   };
   readonly wiperGroup = new Group();
   private readonly wiperArms: Group[] = [];
@@ -246,7 +243,7 @@ export class WindshieldDirt implements GlassHitSink {
   private washerTime = 0;
   private readonly events: EffectEvents;
 
-  constructor(events: EffectEvents, width: number, height: number) {
+  constructor(events: EffectEvents) {
     this.events = events;
     const opts = { type: HalfFloatType, format: RGBAFormat, minFilter: LinearFilter, magFilter: LinearFilter, depthBuffer: false };
     this.rtA = new WebGLRenderTarget(RES_X, RES_Y, opts);
@@ -305,18 +302,9 @@ export class WindshieldDirt implements GlassHitSink {
     splatMesh.frustumCulled = false;
     this.splatScene.add(splatMesh);
 
-    this.sceneTex = new FramebufferTexture(width, height);
     this.glassUniforms.uMask.value = this.rtA.texture;
-    this.glassUniforms.uScene.value = this.sceneTex;
     this.material = this.makeGlassMaterial();
     this.buildWipers();
-  }
-
-  resize(width: number, height: number): void {
-    this.sceneTex.dispose();
-    const t = new FramebufferTexture(width, height);
-    (this as { sceneTex: FramebufferTexture }).sceneTex = t;
-    this.glassUniforms.uScene.value = t;
   }
 
   private makeGlassMaterial(): MeshStandardMaterial {
@@ -337,7 +325,6 @@ export class WindshieldDirt implements GlassHitSink {
           uniform sampler2D uScene;
           uniform float uInside;
           uniform vec2 uResolution;
-          uniform float uExposure;
           vec4 gMask;
           float gMud;
           float gSnow;
@@ -350,17 +337,6 @@ export class WindshieldDirt implements GlassHitSink {
             float fDet = dot(vSigmaX, R1) * faceDirection;
             vec3 vGrad = sign(fDet) * (dHdxy.x * R1 + dHdxy.y * R2);
             return normalize(abs(fDet) * surf_norm - vGrad);
-          }
-          vec3 acesFilm(vec3 color) {
-            const mat3 ACESInputMat = mat3(vec3(0.59719, 0.07600, 0.02840), vec3(0.35458, 0.90834, 0.13383), vec3(0.04823, 0.01566, 0.83777));
-            const mat3 ACESOutputMat = mat3(vec3(1.60475, -0.10208, -0.00327), vec3(-0.53108, 1.10813, -0.07276), vec3(-0.07367, -0.00605, 1.07602));
-            color *= uExposure / 0.6;
-            color = ACESInputMat * color;
-            vec3 a = color * (color + 0.0245786) - 0.000090537;
-            vec3 b = color * (0.983729 * color + 0.4329510) + 0.238081;
-            color = a / b;
-            color = ACESOutputMat * color;
-            return clamp(color, 0.0, 1.0);
           }
           vec3 srgbToLin(vec3 c) { return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(0.04045, c)); }
           float gHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
@@ -411,27 +387,28 @@ export class WindshieldDirt implements GlassHitSink {
               // Damlalar ve ıslak film arkayı kırar
               float H = gMask.a;
               vec2 refr = clamp(vec2(dFdx(H), dFdy(H)) * -0.12, vec2(-0.02), vec2(0.02));
-              vec3 bg = srgbToLin(texture2D(uScene, clamp(suv + refr, 0.001, 0.999)).rgb);
+              // Sahne dokusu doğrusal HDR (tone mapping son aşamada)
+              vec3 bg = texture2D(uScene, clamp(suv + refr, 0.001, 0.999)).rgb;
               // Damla kenarı hafif koyu
               bg *= 1.0 - gDrop * 0.12 * (1.0 - gDrop);
               // İçeriden bakış: çamur arkadan aydınlanır. İnce yer kahverengi süzer, kalın yer koyu ve opak.
               float thick = smoothstep(0.12, 1.1, gMask.r);
               float n = gNoise(vGUv * vec2(300.0, 130.0));
               vec3 through = bg * vec3(0.5, 0.36, 0.22) * (1.0 - thick);
-              vec3 dark = mix(vec3(0.05, 0.034, 0.02), vec3(0.11, 0.075, 0.045), smoothstep(0.1, 0.6, gMask.g) * 0.0 + n * 0.5) * (0.7 + 0.3 * smoothstep(0.0, 0.5, 1.0 - gMask.g));
+              // Doğrusal ışık: ACES alt ucu karartır, bu yüzden sRGB'den çevrilen koyu tonlar biraz yükseltilir
+              vec3 dark = srgbToLin(mix(vec3(0.09, 0.062, 0.038), vec3(0.17, 0.12, 0.075), n * 0.5) * (0.75 + 0.25 * smoothstep(0.0, 0.5, 1.0 - gMask.g))) * 2.2;
               vec3 mudIn = mix(through, dark, thick * 0.85 + 0.15);
               // Kuru çamur daha açık ve mat, ıslak çamurda içeri yansıyan hafif parlama
-              mudIn = mix(mudIn, mudIn * 1.6 + vec3(0.03, 0.025, 0.02), 1.0 - smoothstep(0.05, 0.5, gMask.g));
-              vec3 snowIn = bg * 0.6 + vec3(0.26, 0.28, 0.31) * (0.85 + 0.3 * n);
+              mudIn = mix(mudIn, mudIn * 1.6 + srgbToLin(vec3(0.03, 0.025, 0.02)), 1.0 - smoothstep(0.05, 0.5, gMask.g));
+              vec3 snowIn = bg * 0.6 + srgbToLin(vec3(0.26, 0.28, 0.31)) * (0.85 + 0.3 * n);
               vec3 col = mix(bg, mudIn, gMud);
               col = mix(col, snowIn, gSnow);
               // Cam ve damla parlamaları (yalnızca yansıma payı)
-              vec3 spec = acesFilm(outgoingLight);
+              vec3 spec = outgoingLight;
               col += spec * (0.12 + gDrop * 0.6) * (1.0 - a);
               gl_FragColor = vec4(col, 1.0);
             } else {
-              vec3 lit = acesFilm(outgoingLight);
-              gl_FragColor = vec4(lit + vec3(0.6, 0.66, 0.72) * 0.06 * (1.0 - a), max(a, 0.2 + gDrop * 0.25));
+              gl_FragColor = vec4(outgoingLight + vec3(0.32, 0.38, 0.45) * 0.06 * (1.0 - a), max(a, 0.2 + gDrop * 0.25));
             }
           }`,
         );
@@ -569,11 +546,15 @@ export class WindshieldDirt implements GlassHitSink {
     this.glassUniforms.uMask.value = this.rtA.texture;
   }
 
-  /** Cam çizilmeden önce: içeriden mi bakılıyor, ekran çözünürlüğü, pozlama. */
-  setView(inside: boolean, width: number, height: number, exposure: number): void {
+  /** Cam çizilmeden önce: içeriden mi bakılıyor, ekran çözünürlüğü. */
+  setView(inside: boolean, width: number, height: number): void {
     this.glassUniforms.uInside.value = inside ? 1 : 0;
     this.glassUniforms.uResolution.value.set(width, height);
-    this.glassUniforms.uExposure.value = exposure;
+  }
+
+  /** İçeriden bakışta camın arkası: sahnenin (cam hariç) doğrusal HDR görüntüsü. */
+  setSceneTexture(t: Texture): void {
+    this.glassUniforms.uScene.value = t;
   }
 
   /** Test/hata ayıklama: maske ortalaması için RT. */

@@ -63,6 +63,7 @@ export class WorldView {
   update(renderer: WebGLRenderer, scene: Scene, dt: number, cameraPos: Vector3, vehicle: VehiclePhysics, focus: Vector3, pixelScale: number): void {
     this.time += dt;
     this.weather.update(dt, cameraPos, pixelScale);
+    this.vegetation?.update(cameraPos);
     const overcast = this.weather.intensity;
     const env = this.atmosphere.update(renderer, dt, focus, overcast);
     if (env) scene.environment = env;

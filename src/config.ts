@@ -151,6 +151,11 @@ export const VEGETATION = {
   chunkSize: 128,
   /** Bu ölçeğin altındaki kayalara çarpışma eklenmez */
   rockColliderMinScale: 0.9,
+  /** Bu uzaklıktan sonra az üçgenli sürüm çizilir (m) */
+  treeLodDistance: 150,
+  rockLodDistance: 70,
+  /** Bitki örtüsü çizim mesafesi (m); sisle zaten kaybolur */
+  drawDistance: 650,
 };
 
 export const ATMOSPHERE = {
@@ -225,8 +230,32 @@ export const AUDIO = {
 
 /** Grafik kalite kademeleri. */
 export const QUALITY = {
-  low: { pixelRatio: 1.0, shadowMap: 1024, particles: 0.45, shadows: true, label: 'Düşük' },
-  medium: { pixelRatio: 1.5, shadowMap: 2048, particles: 0.8, shadows: true, label: 'Orta' },
-  high: { pixelRatio: 2.0, shadowMap: 4096, particles: 1.0, shadows: true, label: 'Yüksek' },
+  // msaa 0 ise son geçişte FXAA kullanılır (tümleşik GPU'larda MSAA en pahalı adım)
+  low: { pixelRatio: 1.0, shadowMap: 1024, particles: 0.45, msaa: 0, ao: false, bloom: false, label: 'Düşük' },
+  medium: { pixelRatio: 1.5, shadowMap: 2048, particles: 0.8, msaa: 0, ao: true, bloom: true, label: 'Orta' },
+  high: { pixelRatio: 2.0, shadowMap: 4096, particles: 1.0, msaa: 4, ao: true, bloom: true, label: 'Yüksek' },
 } as const;
 export type QualityLevel = keyof typeof QUALITY;
+
+/** Görüntü işleme. */
+export const POST = {
+  aoRadius: 0.7,
+  /** AO üssü: 1 doğal, >1 daha koyu. */
+  aoIntensity: 1.3,
+  bloomStrength: 0.1,
+  bloomRadius: 0.35,
+  /** Doğrusal HDR eşik (pozlama öncesi): yalnızca far, güneş parlaması gibi çok parlak yerler. */
+  bloomThreshold: 4.5,
+  vignette: 0.22,
+  grain: 0.022,
+  /** Hareket bulanıklığı bu hızdan sonra başlar, şu hızda tamdır (km/s). */
+  motionBlurFrom: 70,
+  motionBlurFull: 115,
+  motionBlur: 1,
+};
+
+/** Otomatik kalite düşürme: FPS bu sürede bu değerin altında kalırsa sırayla AO, parçacık, gölge düşer. */
+export const PERF = {
+  minFps: 45,
+  window: 3,
+};

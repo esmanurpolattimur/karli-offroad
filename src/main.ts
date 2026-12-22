@@ -21,6 +21,8 @@ import { Hud, Menu, type MenuAction } from './ui/ui.ts';
 import { formatTime, loadSettings, type Settings } from './ui/settings.ts';
 import { Parkur, CHECKPOINT_COUNT } from './core/parkur.ts';
 import { CheckpointGates } from './world/checkpointGates.ts';
+import { PostProcessing } from './effects/postProcessing.ts';
+import { PerfMonitor } from './ui/perf.ts';
 
 async function start(): Promise<void> {
   const app = document.getElementById('app')!;
@@ -48,7 +50,7 @@ async function start(): Promise<void> {
   renderer.getDrawingBufferSize(bufferSize);
   const events = new EffectEvents();
   const particles = new WheelParticles(scene, sim.heightmap, events);
-  const glass = new WindshieldDirt(events, bufferSize.x, bufferSize.y);
+  const glass = new WindshieldDirt(events);
   const face = new FaceLayer(bufferSize.x, bufferSize.y);
   const bodyDirt = new BodyDirt(view.model.materials);
   view.model.windshield.material = glass.material;
@@ -57,8 +59,12 @@ async function start(): Promise<void> {
   view.model.windshield.layers.set(1);
   for (const l of [world.atmosphere.sun, world.atmosphere.hemi, ...view.model.headlights]) l.layers.enable(1);
   camera.layers.enable(1);
+  const post = new PostProcessing(renderer, scene, camera);
+  post.onSceneTexture = (t) => glass.setSceneTexture(t);
+  renderer.info.autoReset = false;
   particles.sink = {
-    glass: (u, v, kind, size, speed) => glass.glass(u, v, kind, size, speed),
+    // Düşük kalitede daha az parçacık: cama ulaşan isabetler biraz büyür ki kirlenme hissi korunsun
+    glass: (u, v, kind, size, speed) => glass.glass(u, v, kind, size / Math.sqrt(Math.max(0.3, particles.budget)), speed),
     face: (u, v, kind, size) => face.hit(u, v, kind === KIND_MUD || kind === KIND_STONE, size),
   };
   const dustLight = new Color();
@@ -120,6 +126,31 @@ async function start(): Promise<void> {
 
   const hud = new Hud();
   const toast = (msg: string) => hud.toast(msg);
+  let particleScale = 1;
+  let shadowReduced = false;
+  const perf = new PerfMonitor({
+    renderer,
+    particleCount: () => particles.count,
+    // Sırayla: ortam gölgelemesi → parçacık sayısı → gölge çözünürlüğü (zaten kapalı olan adım atlanır)
+    degrade: () => {
+      if (post.aoEnabled) {
+        post.aoEnabled = false;
+        return 'Performans: ortam gölgelemesi kapatıldı';
+      }
+      if (particleScale > 0.6) {
+        particleScale = 0.55;
+        particles.budget = QUALITY[settings.quality].particles * particleScale;
+        return 'Performans: parçacık sayısı azaltıldı';
+      }
+      if (!shadowReduced) {
+        shadowReduced = true;
+        world.atmosphere.setShadowResolution(Math.max(512, QUALITY[settings.quality].shadowMap / 2));
+        return 'Performans: gölge çözünürlüğü düşürüldü';
+      }
+      return null;
+    },
+    notify: (m) => hud.toast(m),
+  });
   hud.setVisible(false);
 
   // --- Parkur modu ---
@@ -138,6 +169,11 @@ async function start(): Promise<void> {
       renderer.setPixelRatio(pr);
       onResize();
     }
+    // Kalite değişince otomatik düşürmeler sıfırlanır
+    post.setQuality(q.msaa, q.ao, q.bloom);
+    particleScale = 1;
+    shadowReduced = false;
+    perf.resetLevel();
     world.atmosphere.setShadowResolution(q.shadowMap);
     particles.budget = q.particles;
     audio.setVolume(st.volume);
@@ -191,7 +227,7 @@ async function start(): Promise<void> {
   function onResize(): void {
     renderer.setSize(window.innerWidth, window.innerHeight);
     renderer.getDrawingBufferSize(bufferSize);
-    glass.resize(bufferSize.x, bufferSize.y);
+    post.setSize(renderer);
     face.resize(bufferSize.x, bufferSize.y);
     camera.aspect = window.innerWidth / window.innerHeight;
     camera.updateProjectionMatrix();
@@ -207,6 +243,7 @@ async function start(): Promise<void> {
   let last = performance.now();
   let acc = 0;
   function frame(now: number): void {
+    const tStart = performance.now();
     const dt = clamp((now - last) / 1000, 0, 0.1);
     last = now;
     input.poll();
@@ -218,6 +255,7 @@ async function start(): Promise<void> {
         if (menu.started) play('resume');
       } else pause();
     }
+    if (input.pressed('F3')) perf.toggle();
     if (paused) {
       // Menü arkasında sahne görünsün: duraklatılmışken yalnızca ilk karede çiz
       if (!pausedFrameDrawn) {
@@ -227,7 +265,7 @@ async function start(): Promise<void> {
         camera.position.copy(rig.pose.position);
         camera.quaternion.copy(rig.pose.quaternion);
         world.update(renderer, scene, 0, camera.position, sim.vehicle, view.root.position, renderer.getPixelRatio() * window.innerHeight / 900);
-        renderer.render(scene, camera);
+        post.render(0, rig.inside, 0);
       }
       input.clearPressed();
       input.consumeMouse();
@@ -271,6 +309,7 @@ async function start(): Promise<void> {
     }
 
     acc += dt;
+    const tPhys0 = performance.now();
     let steps = 0;
     while (acc >= PHYSICS.step && steps < PHYSICS.maxStepsPerFrame) {
       sim.step(drive);
@@ -279,6 +318,7 @@ async function start(): Promise<void> {
     }
     if (steps === PHYSICS.maxStepsPerFrame) acc = 0;
     const alpha = acc / PHYSICS.step;
+    const tPhys = performance.now() - tPhys0;
 
     const v = sim.vehicle;
     view.update(v, alpha);
@@ -356,35 +396,23 @@ async function start(): Promise<void> {
     if (rig.blend === 0 && Math.random() < weather.intensity * dt * 0.12) face.lensDrop(1);
     face.update(renderer, dt);
 
+    const tRender0 = performance.now();
     if (rig.blend > 0) view.interior.renderMirror(renderer, scene);
     renderer.getDrawingBufferSize(bufferSize);
-    const inside = rig.inside;
-    glass.setView(inside, bufferSize.x, bufferSize.y, renderer.toneMappingExposure);
-    if (inside) {
-      // 1) Sahne (cam hariç) 2) ekranı kopyala 3) camı kırılmalı çiz
-      camera.layers.set(0);
-      renderer.render(scene, camera);
-      renderer.copyFramebufferToTexture(glass.sceneTex);
-      camera.layers.set(1);
-      const autoClear = renderer.autoClear;
-      const shadowAuto = renderer.shadowMap.autoUpdate;
-      renderer.autoClear = false;
-      renderer.shadowMap.autoUpdate = false;
-      renderer.render(scene, camera);
-      renderer.autoClear = autoClear;
-      renderer.shadowMap.autoUpdate = shadowAuto;
-      camera.layers.enable(0);
-    } else {
-      renderer.render(scene, camera);
-    }
+    glass.setView(rig.inside, bufferSize.x, bufferSize.y);
+    renderer.info.reset();
+    post.render(dt, rig.inside, v.speedKmh);
     face.render(renderer);
+    const tEnd = performance.now();
+    perf.cpu(tEnd - tStart, tPhys, tEnd - tRender0);
+    perf.update(dt);
     input.clearPressed();
     requestAnimationFrame(frame);
   }
   requestAnimationFrame(frame);
 
   if (import.meta.env.DEV) {
-    (window as unknown as Record<string, unknown>).__game = { sim, autopilot, renderer, scene, camera, world, chase, rig, view, particles, glass, face, bodyDirt, events, audio, hud, menu, parkur, play, pause, layout };
+    (window as unknown as Record<string, unknown>).__game = { sim, autopilot, renderer, scene, camera, world, chase, rig, view, particles, glass, face, bodyDirt, events, audio, hud, menu, parkur, play, pause, post, perf, layout };
     // Test betikleri için: ?auto ile menüyü atla
     if (new URLSearchParams(location.search).has('auto')) play('free');
   }

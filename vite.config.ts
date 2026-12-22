@@ -2,6 +2,7 @@ import { defineConfig } from 'vite';
 
 export default defineConfig({
   server: { port: 5173, open: false },
-  build: { target: 'es2022', chunkSizeWarningLimit: 4000 },
+  // rapier3d-compat, WASM'ı base64 olarak paketin içine gömer (~4,4 MB); uyarı sınırı buna göre
+  build: { target: 'es2022', chunkSizeWarningLimit: 6000 },
   optimizeDeps: { exclude: ['@dimforge/rapier3d-compat'] },
 });

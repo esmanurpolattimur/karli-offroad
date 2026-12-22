@@ -17,6 +17,7 @@ import {
   Scene,
   ShaderMaterial,
   Vector2,
+  Vector4,
   WebGLRenderTarget,
   type WebGLRenderer,
 } from 'three';
@@ -189,6 +190,8 @@ const OVERLAY_FS = /* glsl */ `
   }`;
 
 export class FaceLayer {
+  /** Eldiven konumu (x, y, yarıçap, etkin); kare başına bellek ayırmasın diye tek nesne. */
+  private readonly hand = new Vector4();
   private rtA: WebGLRenderTarget;
   private rtB: WebGLRenderTarget;
   private readonly cam = new OrthographicCamera(-1, 1, 1, -1, 0, 1);
@@ -219,7 +222,7 @@ export class FaceLayer {
     this.rtA = new WebGLRenderTarget(RES_X, RES_Y, opts);
     this.rtB = new WebGLRenderTarget(RES_X, RES_Y, opts);
     this.updateMat = new ShaderMaterial({
-      uniforms: { uPrev: { value: null }, uDt: { value: 0 }, uAspect: { value: 16 / 9 }, uHand: { value: [0, 0, 0, 0] }, uClearMud: { value: 0 } },
+      uniforms: { uPrev: { value: null }, uDt: { value: 0 }, uAspect: { value: 16 / 9 }, uHand: { value: this.hand }, uClearMud: { value: 0 } },
       vertexShader: VS,
       fragmentShader: UPDATE_FS,
       depthTest: false,
@@ -269,7 +272,7 @@ export class FaceLayer {
         uBlink: { value: 0 },
         uCap: { value: 1 },
         uAspect: { value: width / height },
-        uHand: { value: [0, 0, 0, 0] },
+        uHand: { value: this.hand },
         uTime: { value: 0 },
       },
       vertexShader: VS,
@@ -366,7 +369,7 @@ export class FaceLayer {
     this.blur = Math.max(0, this.blur - dt);
     this.coverage *= Math.exp(-0.16 * dt);
     this.drops *= Math.exp(-0.25 * dt);
-    let hand = [0, 0, 0, 0];
+    const hand = this.hand.set(0, 0, 0, 0);
     if (this.wipe >= 0) {
       this.wipe += dt;
       const t = this.wipe / WIPE_TIME;
@@ -376,14 +379,13 @@ export class FaceLayer {
       } else {
         // Sağ alttan sol üste yay çizerek geçer
         const e = t * t * (3 - 2 * t);
-        hand = [1.3 - e * 1.6, 0.05 + e * 0.5 + Math.sin(e * Math.PI) * 0.2, 0.26, 1];
+        hand.set(1.3 - e * 1.6, 0.05 + e * 0.5 + Math.sin(e * Math.PI) * 0.2, 0.26, 1);
       }
     }
     if (!this.active) return;
     const U = this.updateMat.uniforms;
     U.uPrev.value = this.rtA.texture;
     U.uDt.value = Math.min(dt, 0.05);
-    U.uHand.value = hand;
     U.uClearMud.value = this.clearMud;
     this.clearMud = 0;
     const prev = renderer.getRenderTarget();
@@ -408,7 +410,6 @@ export class FaceLayer {
     O.uBlur.value = this.blur / 0.5;
     O.uBlink.value = this.blink > 0 ? Math.sin((1 - this.blink / 0.15) * Math.PI) : 0;
     O.uCap.value = Math.min(1, MAX_COVER / Math.max(this.coverage, 1e-3));
-    O.uHand.value = hand;
     O.uTime.value = this.time;
   }
 
