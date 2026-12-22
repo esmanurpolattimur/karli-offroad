@@ -1,0 +1,24 @@
+{
+  "name": "karli-offroad",
+  "version": "1.0.0",
+  "description": "Karlı dağda prosedürel 3D offroad sürüş oyunu",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "test:physics": "node tests/physics-soak.ts",
+    "test:surfaces": "node tests/surface-test.ts"
+  },
+  "type": "module",
+  "dependencies": {
+    "@dimforge/rapier3d-compat": "^0.21.0",
+    "three": "^0.188.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@types/three": "^0.188.0",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.5"
+  },
+  "private": true
+}

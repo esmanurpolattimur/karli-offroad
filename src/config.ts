@@ -1,0 +1,166 @@
+// Oyunun tüm ayar sayıları burada durur. Birimler: metre, kilogram, saniye, radyan (aksi yazmadıkça).
+
+export const PHYSICS = {
+  /** Sabit fizik adımı (60 Hz). */
+  step: 1 / 60,
+  /** Bir karede en fazla kaç fizik adımı atılsın (yavaş karede spiral önleme). */
+  maxStepsPerFrame: 5,
+  gravity: -9.81,
+};
+
+export const TERRAIN = {
+  /** Haritanın kenar uzunluğu (m). */
+  size: 1024,
+  /** Kenar başına hücre sayısı. Örnek sayısı = cells + 1. */
+  cells: 512,
+  /** Yüzey haritası çözünürlüğü (kenar başına hücre, 1 m). */
+  surfaceRes: 1024,
+  seed: 1337,
+};
+
+export const VEHICLE = {
+  mass: 1900,
+  /** Ağırlık merkezinin geometrik merkeze göre kayması (y: aşağı). */
+  centerOfMassOffsetY: -0.35,
+  /** Kütle eylemsizliği (kg m²): yuvarlanma, sapma, yunuslama. */
+  inertia: { x: 3465, y: 3630, z: 975 },
+  /** Gövde çarpışma kutuları (yarım boyutlar, merkez). Gövde yerel ekseni: +Z ileri, +Y yukarı. */
+  hull: [
+    { half: [0.93, 0.35, 2.2], center: [0, -0.35, 0] },
+    { half: [0.86, 0.36, 1.25], center: [0, 0.36, -0.25] },
+  ] as { half: [number, number, number]; center: [number, number, number] }[],
+  wheelRadius: 0.42,
+  wheelWidth: 0.3,
+  /** Tekerlek bağlantı noktaları (gövde yerel). Sıra: ön sol, ön sağ, arka sol, arka sağ. */
+  wheelTrackHalf: 0.82,
+  wheelBaseFront: 1.42,
+  wheelBaseRear: -1.38,
+  wheelConnectionY: -0.43,
+  suspensionRest: 0.45,
+  suspensionTravel: 0.25,
+  /** Kütleyle çarpılan yay sertliği (Rapier/Bullet ölçeği). ~1,6 Hz doğal frekans. */
+  suspensionStiffness: 26,
+  suspensionCompression: 2.3,
+  suspensionRelaxation: 3.0,
+  maxSuspensionForce: 120000,
+  /** Yan kaymadaki yanal sürtünme sertliği. */
+  sideFrictionStiffness: 1.0,
+  /** Direksiyon: düşük hızda 35°, 80 km/s'te 10°. */
+  steerMaxLow: (35 * Math.PI) / 180,
+  steerMaxHigh: (10 * Math.PI) / 180,
+  steerHighSpeedKmh: 80,
+  /** Girdi yumuşatma hızları (birim/sn). */
+  throttleRise: 2.2,
+  throttleFall: 4.0,
+  brakeRise: 4.0,
+  brakeFall: 6.0,
+  steerRate: 2.4,
+  steerReturnRate: 3.5,
+  /** Fren: tekerlek başına azami frenleme kuvveti (N). */
+  brakeForce: 9000,
+  handbrakeForce: 12000,
+  /** Aerodinamik sürükleme katsayısı (0,5·ρ·Cd·A). */
+  dragCoefficient: 1.15,
+  /** Tekerlek + aktarma eylemsizliği (kg m²), patinaj hızlanmasında kullanılır. */
+  wheelInertia: 2.4,
+  /** Patinajdaki tekerin tutunmaya geri dönme hızı (1/sn). */
+  spinRecovery: 7,
+  /** Patinaj sırasında tutunmanın düşme oranı (kinetik sürtünme). */
+  spinGripLoss: 0.3,
+  /** Hız yükseldikçe sürtünmeye eklenen sönüm, kaplumbağa yuvarlanmasını önler. */
+  angularDamping: 0.25,
+  linearDamping: 0.02,
+  /** R ile düzeltmede araç zeminden bu kadar yukarı bırakılır. */
+  resetLift: 1.4,
+  /** 4L'ye geçiş için azami hız (km/s). */
+  rangeShiftMaxKmh: 12,
+};
+
+export const DRIVETRAIN = {
+  idleRpm: 800,
+  redlineRpm: 4200,
+  limiterRpm: 4400,
+  /** Tork eğrisi (turbo dizel karakter): [devir, Nm]. */
+  torqueCurve: [
+    [800, 230],
+    [1300, 360],
+    [1800, 430],
+    [2600, 440],
+    [3400, 390],
+    [4000, 330],
+    [4400, 270],
+  ] as [number, number][],
+  /** Motor frenleme torku (gaz kapalıyken). */
+  engineBrakeTorque: 80,
+  gears: [4.3, 2.65, 1.85, 1.42, 1.18],
+  reverseGear: 4.0,
+  finalDrive: 5.17,
+  /** Transfer kutusu oranları. */
+  ratio4H: 1.0,
+  ratio4L: 2.72,
+  efficiency: 0.86,
+  upshiftRpm: 3700,
+  downshiftRpm: 1500,
+  /** Vites geçişinde tork kesintisi süresi. */
+  shiftTime: 0.28,
+  /** Tork konvertörü kayma devri: kalkışta motor bu devre kadar serbest döner. */
+  stallRpm: 1900,
+};
+
+/** Yüzey tipleri. Sıra ağırlık haritası kanallarıyla aynıdır. */
+export const SURFACE_NAMES = ['Sıkışmış kar', 'Derin kar', 'Çamur', 'Buz', 'Kaya', 'Sığ su'] as const;
+export const SURFACE = {
+  // grip: tutunma, rolling: yuvarlanma direnci katsayısı (×Fz), sink: taban batma (m),
+  // dig: patinajla kazma çarpanı, splash: sıçrama miktarı (0..1)
+  packedSnow: { grip: 0.55, rolling: 0.03, sink: 0.02, dig: 0.15, splash: 0.25 },
+  deepSnow: { grip: 0.4, rolling: 0.075, sink: 0.2, dig: 0.45, splash: 1.0 },
+  mud: { grip: 0.35, rolling: 0.1, sink: 0.15, dig: 1.0, splash: 1.0 },
+  ice: { grip: 0.12, rolling: 0.01, sink: 0, dig: 0, splash: 0 },
+  rock: { grip: 0.85, rolling: 0.02, sink: 0, dig: 0, splash: 0.15 },
+  water: { grip: 0.45, rolling: 0.055, sink: 0.1, dig: 0.3, splash: 0.9 },
+  /** Patinajda kazma hızı (m/s, kayma 3 m/s'de). */
+  digRate: 0.06,
+  /** Teker kaymadan dönerken kendini çıkarma hızı (m/s). */
+  digRecover: 0.07,
+  /** Taban batmanın üzerine çıkabilecek en fazla ek gömülme (m). */
+  maxDig: 0.15,
+  /** Ek gömülmenin yuvarlanma direncine katkısı (× gömülme / yarıçap). */
+  bulldoze: 0.65,
+  /** Yüzey değerlerinin tekerde yumuşak geçiş zaman sabiti (sn). */
+  blendTime: 0.08,
+};
+
+export const TRACKS = {
+  /** Araç çevresindeki ince iz haritası (m) ve çözünürlüğü */
+  localSize: 64,
+  localRes: 1024,
+  /** Araç merkezden bu kadar uzaklaşınca harita kaydırılır */
+  shiftDistance: 10,
+  /** Tüm harita için kalıcı iz haritası */
+  mapSize: 1024,
+  globalRes: 2048,
+  /** Aracın çevresindeki ince örgülü arazi parçası (çökmenin göründüğü alan) */
+  patchSize: 56,
+  patchRes: 224,
+};
+
+export const CAMERA = {
+  transitionTime: 0.4,
+  chase: {
+    distance: 7.2,
+    distanceAtSpeed: 9.0,
+    height: 2.4,
+    lookHeight: 1.1,
+    fovMin: 60,
+    fovMax: 72,
+    /** Yay-sönüm katsayıları. */
+    stiffness: 38,
+    damping: 11,
+    minGroundClearance: 0.6,
+    mouseSensitivity: 0.0028,
+    mouseReturnDelay: 1.6,
+    mouseReturnRate: 2.5,
+  },
+  near: 0.05,
+  far: 2400,
+};
