@@ -40,6 +40,14 @@ Ses, tarayıcı kuralı gereği ilk tıklamadan sonra başlar.
 A el freni, Y kamera, X silecek, B yüz silme, LB 4H/4L, RB diferansiyel kilidi, yön tuşları: ↑ far,
 ↓ yan cam, → cam suyu. Back aracı düzeltir, Start duraklatır. Destekleyen kollarda darbe ve çamur titreşimi var.
 
+**Tablet (dokunmatik):** Dokunmatik ekranda kontroller kendiliğinden açılır (`?touch` adres
+parametresiyle masaüstünde de denenebilir).
+- **Sol joystick:** Parmağın değdiği yerde açılır. Sağa/sola direksiyon, ileri itince gaz, geri çekince fren ve geri vites.
+- **Sağ alt:** GAZ, FREN ve EL FRENİ.
+- **Ekranın boş yeri:** Parmağını sürükleyerek etrafa bakarsın.
+- **Üst sıra:** Durdur, kamera, silecek, cam suyu, yüzü sil, yan cam, far, 4H/4L, kilit, düzelt ve tam ekran.
+- **Titreşim:** Android'de sert darbelerde kısa titreşim olur.
+
 ## Modlar
 
 - **Serbest sürüş:** Varsayılan mod; dağda istediğin yere git.

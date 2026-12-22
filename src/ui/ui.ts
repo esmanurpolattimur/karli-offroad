@@ -239,6 +239,11 @@ export interface MenuCallbacks {
   onSettings(s: Settings): void;
 }
 
+const TOUCH_NOTE =
+  'Tablette: soldaki joystick direksiyondur; ileri itince gaz, geri çekince fren ve geri vites. ' +
+  'Sağda GAZ, FREN ve EL FRENİ. Ekranın boş yerinde parmağını sürükleyerek etrafa bakarsın. ' +
+  'Üstteki düğmeler: durdur, kamera, silecek, cam suyu, yüzü sil, yan cam, far, 4H/4L, kilit, düzelt.';
+
 export class Menu {
   private readonly root = el('div', 'ui-menu');
   private readonly modeBox = el('div');
@@ -263,7 +268,7 @@ export class Menu {
     const c3 = el('div');
     const keys = el('div', 'ui-keys');
     for (const [k, v] of KEYS) keys.append(el('kbd', undefined, k), el('span', undefined, v));
-    c3.append(el('h2', undefined, 'Kontroller'), keys, el('div', 'ui-note', PAD_NOTE));
+    c3.append(el('h2', undefined, 'Kontroller'), el('div', 'ui-note ui-touchnote', TOUCH_NOTE), keys, el('div', 'ui-note', PAD_NOTE));
     panel.append(c1, c2, c3);
     this.root.append(panel);
     this.hint.style.opacity = '0';

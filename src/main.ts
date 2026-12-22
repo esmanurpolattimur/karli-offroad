@@ -3,6 +3,7 @@ import RAPIER from '@dimforge/rapier3d-compat';
 import { ACESFilmicToneMapping, Color, PCFShadowMap, PerspectiveCamera, Scene, SRGBColorSpace, Vector2, Vector3, WebGLRenderer } from 'three';
 import { ATMOSPHERE, CAMERA, PHYSICS, QUALITY, SURFACE_NAMES, TERRAIN } from './config.ts';
 import { Input } from './core/input.ts';
+import { TouchControls } from './ui/touch.ts';
 import { Simulation } from './core/simulation.ts';
 import { clamp } from './core/noise.ts';
 import { CameraRig } from './camera/cameraRig.ts';
@@ -119,6 +120,7 @@ async function start(): Promise<void> {
   rig.obstacleQuery = chase.obstacleQuery;
   const input = new Input(renderer.domElement);
   renderer.domElement.addEventListener('click', () => input.requestPointerLock());
+  const touch = new TouchControls(input, renderer.domElement);
 
   const drive: DriveInput = { throttle: 0, brake: 0, steer: 0, handbrake: false };
   /** Test ve hata ayıklama için dışarıdan sürüş girdisi. */
@@ -198,6 +200,7 @@ async function start(): Promise<void> {
     menu.hide();
     menu.showHintOnce();
     hud.setVisible(true);
+    touch.setVisible(true);
     paused = false;
     audio.setPaused(false);
     input.requestPointerLock();
@@ -211,6 +214,7 @@ async function start(): Promise<void> {
     audio.setPaused(true);
     menu.setBest(parkur.best, parkur.state !== 'off');
     menu.show();
+    touch.setVisible(false);
     if (document.pointerLockElement) document.exitPointerLock();
   }
   const menu = new Menu(settings, { onAction: play, onSettings: applySettings });
@@ -277,10 +281,10 @@ async function start(): Promise<void> {
     else {
       const left = input.isDown('KeyA') || input.isDown('ArrowLeft');
       const right = input.isDown('KeyD') || input.isDown('ArrowRight');
-      drive.throttle = Math.max(input.isDown('KeyW') || input.isDown('ArrowUp') ? 1 : 0, input.padThrottle);
-      drive.brake = Math.max(input.isDown('KeyS') || input.isDown('ArrowDown') ? 1 : 0, input.padBrake);
-      drive.steer = clamp((right ? 1 : 0) - (left ? 1 : 0) + input.padSteer, -1, 1);
-      drive.handbrake = input.isDown('Space') || input.padHandbrake;
+      drive.throttle = Math.max(input.isDown('KeyW') || input.isDown('ArrowUp') ? 1 : 0, input.padThrottle, input.touchThrottle);
+      drive.brake = Math.max(input.isDown('KeyS') || input.isDown('ArrowDown') ? 1 : 0, input.padBrake, input.touchBrake);
+      drive.steer = clamp((right ? 1 : 0) - (left ? 1 : 0) + input.padSteer + input.touchSteer, -1, 1);
+      drive.handbrake = input.isDown('Space') || input.padHandbrake || input.touchHandbrake;
     }
     // Parkur geri sayımı: araç bekletilir
     if (parkur.holding) {

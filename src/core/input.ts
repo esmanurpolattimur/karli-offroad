@@ -16,6 +16,12 @@ export class Input {
   private padPrev: boolean[] = [];
   private padPressed = new Set<number>();
   hasPad = false;
+  /** Dokunmatik ekran kontrolleri (tablet). touchMode açıkken fare kilidi istenmez. */
+  touchMode = false;
+  touchSteer = 0;
+  touchThrottle = 0;
+  touchBrake = 0;
+  touchHandbrake = false;
   private pad: Gamepad | null = null;
   private rumbleUntil = 0;
 
@@ -42,7 +48,19 @@ export class Input {
   }
 
   requestPointerLock(): void {
+    if (this.touchMode) return;
     if (!this.pointerLocked) this.canvas.requestPointerLock?.()?.catch?.(() => undefined);
+  }
+
+  /** Ekran düğmesi: tuşa bir kez basılmış gibi davranır. */
+  tap(code: string): void {
+    this.pressedQueue.add(code);
+  }
+
+  /** Dokunmatik sürükleme ile bakış (fare kilidinden bağımsız). */
+  addLook(dx: number, dy: number): void {
+    this.mouseDX += dx;
+    this.mouseDY += dy;
   }
 
   isDown(code: string): boolean {
@@ -94,6 +112,15 @@ export class Input {
 
   /** Gamepad titreşimi (varsa). strong/weak 0..1. Çok sık çağrıyı süzer. */
   rumble(strong: number, weak: number, ms: number): void {
+    if (!this.pad && this.touchMode) {
+      // Tablet: titreşim motoru varsa (Android) yalnızca güçlü darbelerde kısa titreşim
+      if (strong < 0.45) return;
+      const now = performance.now();
+      if (now < this.rumbleUntil) return;
+      this.rumbleUntil = now + ms + 150;
+      navigator.vibrate?.(Math.min(60, ms * 0.5));
+      return;
+    }
     const act = (this.pad as (Gamepad & { vibrationActuator?: { playEffect?: (t: string, p: object) => Promise<unknown> } }) | null)?.vibrationActuator;
     if (!act?.playEffect) return;
     const now = performance.now();
