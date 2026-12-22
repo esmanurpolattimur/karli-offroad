@@ -27,7 +27,7 @@ export const VEHICLE = {
   /** Gövde çarpışma kutuları (yarım boyutlar, merkez). Gövde yerel ekseni: +Z ileri, +Y yukarı. */
   hull: [
     { half: [0.93, 0.35, 2.2], center: [0, -0.35, 0] },
-    { half: [0.86, 0.36, 1.25], center: [0, 0.36, -0.25] },
+    { half: [0.88, 0.36, 1.5], center: [0, 0.36, -0.68] },
   ] as { half: [number, number, number]; center: [number, number, number] }[],
   wheelRadius: 0.42,
   wheelWidth: 0.3,
@@ -155,15 +155,15 @@ export const VEGETATION = {
 
 export const ATMOSPHERE = {
   /** Alçak kış güneşi: yükseklik ve yön (radyan) */
-  sunElevation: (13 * Math.PI) / 180,
+  sunElevation: (19 * Math.PI) / 180,
   sunAzimuth: (-145 * Math.PI) / 180,
   sunColor: 0xffd9b0,
   sunIntensity: 3.2,
   hemiSky: 0x9fbbe6,
   hemiGround: 0x5a5a62,
   hemiIntensity: 0.75,
-  zenith: 0x4f78b0,
-  horizon: 0xc6d2de,
+  zenith: 0x3b6cb3,
+  horizon: 0xc2d3e6,
   stormColor: 0x9aa4ae,
   fogDensity: 0.0024,
   fogDensityStorm: 0.016,
@@ -190,9 +190,9 @@ export const WEATHER = {
 export const CAMERA = {
   transitionTime: 0.4,
   chase: {
-    distance: 7.2,
-    distanceAtSpeed: 9.0,
-    height: 2.4,
+    distance: 6.2,
+    distanceAtSpeed: 7.8,
+    height: 2.3,
     lookHeight: 1.1,
     fovMin: 60,
     fovMax: 72,

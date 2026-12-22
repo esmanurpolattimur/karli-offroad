@@ -77,7 +77,8 @@ export class ChaseCamera {
       this.vel.set(0, 0, 0);
       this.initialized = true;
     }
-    // Yay-sönüm
+    // Yay-sönüm: araç hızıyla birlikte taşınan çerçevede (sabit hızda geride kalmaz, ivmede gecikir)
+    this.pose.position.addScaledVector(velocity, dt);
     tmp.copy(desired).sub(this.pose.position).multiplyScalar(C.stiffness);
     tmp.addScaledVector(this.vel, -C.damping);
     this.vel.addScaledVector(tmp, dt);

@@ -17,6 +17,7 @@ import {
 } from 'three';
 import type { Heightmap } from './heightmap.ts';
 import { CHANNELS, type SurfaceMap } from './surfaceMap.ts';
+import type { DistanceField } from './layout.ts';
 
 export interface TerrainUniforms {
   uSplatA: { value: Texture };
@@ -34,7 +35,8 @@ export interface TerrainUniforms {
   uWetness: { value: Vector2 };
 }
 
-export function makeSplatTextures(sm: SurfaceMap): [DataTexture, DataTexture] {
+/** trackDF: parkura işaretli yanal mesafe B.z kanalına yazılır (±6 m → 0..255). */
+export function makeSplatTextures(sm: SurfaceMap, trackDF?: DistanceField): [DataTexture, DataTexture] {
   const r = sm.res;
   const a = new Uint8Array(r * r * 4);
   const b = new Uint8Array(r * r * 4);
@@ -47,7 +49,7 @@ export function makeSplatTextures(sm: SurfaceMap): [DataTexture, DataTexture] {
     a[i * 4 + 3] = w[o + 3];
     b[i * 4] = w[o + 4];
     b[i * 4 + 1] = w[o + 5];
-    b[i * 4 + 2] = 0;
+    b[i * 4 + 2] = trackDF && trackDF.dist[i] < 6 ? Math.round((0.5 + (trackDF.dist[i] * trackDF.side[i]) / 12) * 255) : 0;
     b[i * 4 + 3] = 255;
   }
   const make = (data: Uint8Array) => {
@@ -135,11 +137,11 @@ float terrainHeight(vec2 p) {
 #endif
 `;
 
-export function createTerrainMaterial(sm: SurfaceMap, hm: Heightmap, patch: boolean, shared?: TerrainUniforms): { material: MeshStandardMaterial; uniforms: TerrainUniforms } {
+export function createTerrainMaterial(sm: SurfaceMap, hm: Heightmap, patch: boolean, shared?: TerrainUniforms, trackDF?: DistanceField): { material: MeshStandardMaterial; uniforms: TerrainUniforms } {
   let uniforms: TerrainUniforms;
   if (shared) uniforms = shared;
   else {
-    const [a, b] = makeSplatTextures(sm);
+    const [a, b] = makeSplatTextures(sm, trackDF);
     uniforms = {
       uSplatA: { value: a },
       uSplatB: { value: b },
@@ -239,7 +241,7 @@ export function createTerrainMaterial(sm: SurfaceMap, hm: Heightmap, patch: bool
         float slope = 1.0 - clamp(vWorldNormal.y, 0.0, 1.0);
         float slopeRock = smoothstep(0.16, 0.32, slope + (dn - 0.5) * 0.18);
         wRock = max(wRock, slopeRock);
-        float snowOnRock = (1.0 - smoothstep(0.08, 0.26, slope)) * smoothstep(0.35, 0.65, dn2 + 0.15);
+        float snowOnRock = (1.0 - smoothstep(0.06, 0.22, slope)) * smoothstep(0.5, 0.75, dn2) * smoothstep(0.35, 0.6, dn);
         float total = wPacked + wDeep + wMud + wIce + wRock + wWater + 1e-4;
 
         // Tekerlek izi: yerel (ince) ve global (kalıcı, kaba) haritalar
@@ -250,24 +252,33 @@ export function createTerrainMaterial(sm: SurfaceMap, hm: Heightmap, patch: bool
         trk = tg;
         if (inLocal > 0.5) { trk = max(texture2D(uTrackLocal, luv), tg * 0.85); }
         float rut = clamp(trk.r * 3.0 + trk.b, 0.0, 1.0);
+        // Parkurdaki eski tekerlek yolları (işaretli yanal mesafe)
+        float lat = (sb.b - 0.5) * 12.0;
+        float onRoad = step(0.004, sb.b) * (1.0 - smoothstep(4.5, 5.8, abs(lat)));
+        float latW = lat + (vnoise(vWorld.xz * 0.08) - 0.5) * 0.7;
+        float lanes = 1.0 - smoothstep(0.12, 0.3, abs(abs(latW) - 0.86));
+        lanes *= 0.55 + 0.45 * vnoise(vWorld.xz * vec2(0.9, 0.9));
+        float oldRut = lanes * onRoad;
 
         vec3 cPacked = mix(vec3(0.62, 0.67, 0.75), vec3(0.73, 0.77, 0.84), dn2);
         vec3 cDeep = mix(vec3(0.80, 0.84, 0.91), vec3(0.88, 0.91, 0.96), dn);
-        vec3 cMud = mix(vec3(0.055, 0.036, 0.024), vec3(0.15, 0.10, 0.065), smoothstep(0.3, 0.8, dn2) * (1.0 - sa.b * 0.6));
+        vec3 cMud = mix(vec3(0.11, 0.062, 0.03), vec3(0.24, 0.145, 0.07), smoothstep(0.25, 0.85, dn2) * (1.0 - sa.b * 0.45));
         vec3 cIce = mix(vec3(0.30, 0.44, 0.54), vec3(0.55, 0.66, 0.74), smoothstep(0.35, 0.7, dn));
         // Buz çatlakları
         float crack = 1.0 - smoothstep(0.0, 0.025, abs(vnoise(vWorld.xz * 0.45) - 0.5)) ;
         crack = max(crack, 1.0 - smoothstep(0.0, 0.02, abs(vnoise(vWorld.xz * 1.3 + 5.0) - 0.5)) * 0.6);
         cIce = mix(cIce, vec3(0.75, 0.82, 0.88), crack * 0.7);
         cIce = mix(cIce, cDeep, smoothstep(0.55, 0.75, fbm3(vWorld.xz * 0.12)) * 0.8);
-        vec3 cRock = mix(vec3(0.075, 0.072, 0.07), vec3(0.20, 0.19, 0.18), fbm3(vWorld.xz * vec2(0.6, 2.4) + vWorld.y * 0.3));
-        cRock = mix(cRock, cDeep, snowOnRock * 0.85);
-        vec3 cWater = vec3(0.018, 0.022, 0.024);
+        vec3 cRock = mix(vec3(0.085, 0.075, 0.065), vec3(0.24, 0.21, 0.175), fbm3(vWorld.xz * vec2(0.6, 2.4) + vWorld.y * 0.3));
+        cRock = mix(cRock, cDeep, snowOnRock * 0.6);
+        vec3 cWater = vec3(0.035, 0.028, 0.02);
 
         vec3 col = (cPacked * wPacked + cDeep * wDeep + cMud * wMud + cIce * wIce + cRock * wRock + cWater * wWater) / total;
         // İz: karda sıkışmış mavimsi gri oluk, çamurda koyu ıslak, taşınan çamur kahverengi
         float snowAmt = (wPacked + wDeep) / total;
-        col = mix(col, col * vec3(0.78, 0.82, 0.9), rut * snowAmt * 0.8);
+        col = mix(col, col * vec3(0.66, 0.70, 0.79), rut * snowAmt);
+        col = mix(col, col * vec3(0.80, 0.80, 0.80) + vec3(0.03, 0.022, 0.012), oldRut * snowAmt * 0.9);
+        rut = max(rut, oldRut * 0.6);
         col = mix(col, vec3(0.09, 0.065, 0.045), trk.g * 0.85);
         col = mix(col, col * 0.55, rut * (wMud / total));
         diffuseColor.rgb = col;
@@ -278,11 +289,13 @@ export function createTerrainMaterial(sm: SurfaceMap, hm: Heightmap, patch: bool
         float terrainRut = rut;
         vec2 trackGrad = vec2(0.0);
         if (inLocal > 0.5) {
-          float e = 1.0 / 1024.0;
+          // Oluk eğimi (m/m): derinlik 0,42 m ölçekli, iki texel aralık
+          float e = 1.5 / 1024.0;
+          float meters = 2.0 * e * uTrackLocalInfo.z;
           trackGrad = vec2(
             texture2D(uTrackLocal, luv + vec2(e, 0.0)).r - texture2D(uTrackLocal, luv - vec2(e, 0.0)).r,
             texture2D(uTrackLocal, luv + vec2(0.0, e)).r - texture2D(uTrackLocal, luv - vec2(0.0, e)).r
-          );
+          ) * 0.42 / meters;
         }
         `,
       )
@@ -290,11 +303,11 @@ export function createTerrainMaterial(sm: SurfaceMap, hm: Heightmap, patch: bool
         '#include <roughnessmap_fragment>',
         /* glsl */ `
         #include <roughnessmap_fragment>
-        roughnessFactor = 0.9 - terrainSnow * 0.08;
-        roughnessFactor = mix(roughnessFactor, mix(0.38, 0.16, smoothstep(0.4, 0.9, terrainWetMud)), terrainWetMud);
+        roughnessFactor = 0.9 - terrainSnow * 0.08 + (1.0 - terrainSnow) * 0.06;
+        roughnessFactor = mix(roughnessFactor, mix(0.62, 0.4, smoothstep(0.5, 0.95, terrainWetMud)), terrainWetMud);
         roughnessFactor = mix(roughnessFactor, 0.12, terrainIce * (1.0 - smoothstep(0.55, 0.75, fbm3(vWorld.xz * 0.12))));
         roughnessFactor = mix(roughnessFactor, 0.035, terrainWater);
-        roughnessFactor = mix(roughnessFactor, 0.3, terrainRut * terrainWetMud);
+        roughnessFactor = mix(roughnessFactor, 0.24, terrainRut * terrainWetMud);
         `,
       )
       .replace(
@@ -310,7 +323,8 @@ export function createTerrainMaterial(sm: SurfaceMap, hm: Heightmap, patch: bool
           float nz = fbm3((p + vec2(0.0, 0.05)) * 1.6);
           float amp = (0.35 * terrainSnow + 0.9 * terrainWetMud + 0.25 * terrainIce) * (1.0 - terrainWater);
           vec3 wn = normalize(vWorldNormal + vec3(-(nx - n0), 0.0, -(nz - n0)) * amp * 20.0 * s);
-          wn = normalize(wn + vec3(-trackGrad.x, 0.0, -trackGrad.y) * 9.0);
+          // Oluk kenarları: derinlik arttıkça yüzey aşağı eğilir (dünya eğimi + abartı)
+          wn = normalize(wn + vec3(trackGrad.x, 0.0, trackGrad.y) * 2.5);
           // Su yüzeyinde hafif dalgacık
           float rip = sin(dot(p, vec2(3.1, 1.7)) + uTime * 2.0) * 0.5 + sin(dot(p, vec2(-1.3, 2.9)) + uTime * 1.6) * 0.5;
           wn = normalize(wn + vec3(rip * 0.012, 0.0, rip * 0.01) * terrainWater);

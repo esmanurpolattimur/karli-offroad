@@ -274,7 +274,9 @@ export class VehiclePhysics {
 
     // --- Aktarma organları ---
     const totalTorque = dtr.update(dt, this.throttle, drivenOmega);
-    this.distributeTorque(totalTorque, dt);
+    // El freni çekiliyken aktarma ayrılır (debriyaj/N): rölanti sürünmesi arka kilitli tekerleri yenmesin.
+    // Sabit 4x4 aktarmada kilitli arka aks önü de tutar; tork aktarılmaz.
+    this.distributeTorque(this.handbrake ? 0 : totalTorque, dt);
   }
 
   /** 4x4 tork dağılımı: kilitli orta, açık veya kilitli akslar. */

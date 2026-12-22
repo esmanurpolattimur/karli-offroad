@@ -1,28 +1,16 @@
 // Başlatma ve oyun döngüsü.
-import {
-  ACESFilmicToneMapping,
-  AmbientLight,
-  BufferAttribute,
-  Color,
-  type Mesh,
-  DirectionalLight,
-  Fog,
-  HemisphereLight,
-  MeshStandardMaterial,
-  PCFShadowMap,
-  PerspectiveCamera,
-  Scene,
-  SRGBColorSpace,
-  WebGLRenderer,
-} from 'three';
-import { CAMERA, PHYSICS, SURFACE_NAMES } from './config.ts';
+import RAPIER from '@dimforge/rapier3d-compat';
+import { ACESFilmicToneMapping, PCFShadowMap, PerspectiveCamera, Scene, SRGBColorSpace, WebGLRenderer, type Vector3 } from 'three';
+import { ATMOSPHERE, CAMERA, PHYSICS, SURFACE_NAMES, TERRAIN } from './config.ts';
 import { Input } from './core/input.ts';
 import { Simulation } from './core/simulation.ts';
 import { clamp } from './core/noise.ts';
-import { ChaseCamera } from './camera/chaseCamera.ts';
+import { CameraRig } from './camera/cameraRig.ts';
 import { VehicleView } from './vehicle/vehicleView.ts';
 import type { DriveInput } from './vehicle/vehiclePhysics.ts';
-import { buildTerrainMesh } from './world/terrainMesh.ts';
+import { WorldView } from './world/worldView.ts';
+import { FoliageQuery } from './world/vegetation.ts';
+import { getLayout } from './world/layout.ts';
 
 async function start(): Promise<void> {
   const app = document.getElementById('app')!;
@@ -35,33 +23,38 @@ async function start(): Promise<void> {
   renderer.shadowMap.type = PCFShadowMap;
   app.appendChild(renderer.domElement);
 
+  renderer.toneMappingExposure = ATMOSPHERE.exposure;
   const sim = await Simulation.create();
   const scene = new Scene();
-  scene.background = new Color(0xaebfcf);
-  scene.fog = new Fog(0xaebfcf, 80, 700);
-
   const camera = new PerspectiveCamera(CAMERA.chase.fovMin, window.innerWidth / window.innerHeight, CAMERA.near, CAMERA.far);
-  scene.add(new HemisphereLight(0xcfe0ff, 0x6c6258, 0.9));
-  scene.add(new AmbientLight(0x8899bb, 0.25));
-  const sun = new DirectionalLight(0xfff0dc, 2.2);
-  sun.castShadow = true;
-  sun.shadow.mapSize.set(2048, 2048);
-  const sc = sun.shadow.camera;
-  sc.left = sc.bottom = -40;
-  sc.right = sc.top = 40;
-  sc.near = 1;
-  sc.far = 300;
-  sun.shadow.bias = -0.0004;
-  scene.add(sun, sun.target);
-
-  const terrainMat = new MeshStandardMaterial({ vertexColors: true, roughness: 0.85 });
-  const terrainMesh = buildTerrainMesh(sim.heightmap, terrainMat);
-  paintSurfaceColors(terrainMesh, sim);
-  scene.add(terrainMesh);
+  const world = new WorldView(sim, scene);
 
   const view = new VehicleView();
   scene.add(view.root);
-  const chase = new ChaseCamera(sim.heightmap);
+  const rig = new CameraRig(sim.heightmap);
+  const chase = rig.chase;
+  const foliage = sim.vegetation ? new FoliageQuery(sim.vegetation.trees, TERRAIN.size) : null;
+  // Kamera ağaç ve kayaların içine girmesin: hedeften kameraya ışın
+  const ray = new RAPIER.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: 0 });
+  chase.obstacleQuery = (from: Vector3, to: Vector3) => {
+    const dx = to.x - from.x;
+    const dy = to.y - from.y;
+    const dz = to.z - from.z;
+    const len = Math.hypot(dx, dy, dz);
+    if (len < 0.01) return 1;
+    ray.origin.x = from.x;
+    ray.origin.y = from.y;
+    ray.origin.z = from.z;
+    ray.dir.x = dx / len;
+    ray.dir.y = dy / len;
+    ray.dir.z = dz / len;
+    const hit = sim.world.castRay(ray, len + 0.4, true, undefined, undefined, undefined, sim.vehicle.body, (c) => c !== sim.terrainCollider);
+    const solid = hit ? Math.max(0, (hit.timeOfImpact - 0.4) / len) : 1;
+    // Çam dalları (çarpıştırıcısı yok) için ayrı sorgu
+    const leaves = foliage ? foliage.segment(from.x, from.y, from.z, to.x, to.y, to.z, 0.3) : 1;
+    return Math.min(solid, leaves);
+  };
+  rig.obstacleQuery = chase.obstacleQuery;
   const input = new Input(renderer.domElement);
   renderer.domElement.addEventListener('click', () => input.requestPointerLock());
 
@@ -90,6 +83,7 @@ async function start(): Promise<void> {
     camera.updateProjectionMatrix();
   });
 
+  let lightsOn = false;
   let last = performance.now();
   let acc = 0;
   function frame(now: number): void {
@@ -109,6 +103,12 @@ async function start(): Promise<void> {
     if (input.pressed('KeyR')) sim.vehicle.reset();
     if (input.pressed('KeyQ')) toast(sim.vehicle.toggleRange());
     if (input.pressed('KeyX')) toast(sim.vehicle.toggleDiffLock());
+    if (input.pressed('KeyC')) rig.toggle();
+    if (input.pressed('KeyL')) {
+      lightsOn = !lightsOn;
+      view.model.setHeadlights(lightsOn);
+      toast(lightsOn ? 'Farlar açık' : 'Farlar kapalı');
+    }
 
     acc += dt;
     let steps = 0;
@@ -122,58 +122,30 @@ async function start(): Promise<void> {
 
     const v = sim.vehicle;
     view.update(v, alpha);
-    chase.look(input.mouseDX, input.mouseDY, 1);
+    rig.look(input.mouseDX, input.mouseDY, 1);
     input.consumeMouse();
-    chase.update(dt, view.root.position, view.root.quaternion, v.velocity, v.speedKmh);
-    camera.position.copy(chase.pose.position);
-    camera.quaternion.copy(chase.pose.quaternion);
-    if (Math.abs(camera.fov - chase.pose.fov) > 0.01) {
-      camera.fov = chase.pose.fov;
+    rig.update(dt, view.root.position, view.root.quaternion, v);
+    camera.position.copy(rig.pose.position);
+    camera.quaternion.copy(rig.pose.quaternion);
+    // Geçişte kamera açık sürücü camından girer; cam o sırada gizlenir
+    view.model.driverWindow.visible = !rig.inTransition;
+    if (Math.abs(camera.fov - rig.pose.fov) > 0.01) {
+      camera.fov = rig.pose.fov;
       camera.updateProjectionMatrix();
     }
-    sun.position.set(view.root.position.x - 60, view.root.position.y + 70, view.root.position.z - 40);
-    sun.target.position.copy(view.root.position);
+    world.update(renderer, scene, dt, camera.position, v, view.root.position, renderer.getPixelRatio() * window.innerHeight / 900);
 
     const d = v.drivetrain;
     const under = SURFACE_NAMES[sim.surfaces.dominant(v.pos.x, v.pos.z)];
     hud.textContent = `${v.speedKmh.toFixed(0)} km/s · ${d.gear < 0 ? 'G' : d.gear}. vites · ${d.rpm.toFixed(0)} d/dk · ${d.lowRange ? '4L' : '4H'}${d.diffLock ? ' · KİLİT' : ''} · ${under}`;
+    if (rig.blend > 0) view.interior.renderMirror(renderer, scene);
     renderer.render(scene, camera);
     input.clearPressed();
     requestAnimationFrame(frame);
   }
   requestAnimationFrame(frame);
 
-  if (import.meta.env.DEV) (window as unknown as Record<string, unknown>).__game = { sim, autopilot, renderer, scene, camera };
-}
-
-/** Geçici arazi boyası: yüzey ağırlıklarından köşe rengi (Aşama 3'te shader ile değişir). */
-function paintSurfaceColors(mesh: Mesh, sim: Simulation): void {
-  const pos = mesh.geometry.getAttribute('position');
-  const col = new Float32Array(pos.count * 3);
-  const w = new Float32Array(6);
-  const palette = [
-    [0.86, 0.89, 0.93],
-    [0.97, 0.98, 1.0],
-    [0.3, 0.22, 0.15],
-    [0.62, 0.78, 0.9],
-    [0.42, 0.41, 0.4],
-    [0.2, 0.24, 0.26],
-  ];
-  for (let i = 0; i < pos.count; i++) {
-    sim.surfaces.sample(pos.getX(i), pos.getZ(i), w);
-    let r = 0;
-    let g = 0;
-    let b = 0;
-    for (let k = 0; k < 6; k++) {
-      r += palette[k][0] * w[k];
-      g += palette[k][1] * w[k];
-      b += palette[k][2] * w[k];
-    }
-    col[i * 3] = r;
-    col[i * 3 + 1] = g;
-    col[i * 3 + 2] = b;
-  }
-  mesh.geometry.setAttribute('color', new BufferAttribute(col, 3));
+  if (import.meta.env.DEV) (window as unknown as Record<string, unknown>).__game = { sim, autopilot, renderer, scene, camera, world, chase, rig, view, layout: getLayout() };
 }
 
 start().catch((e) => {

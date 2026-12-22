@@ -34,7 +34,7 @@ function paint(geo: BufferGeometry, base: Color, snowColor: Color, snowAmount: n
   for (let i = 0; i < pos.count; i++) {
     const ny = nrm.getY(i);
     const n = noise.noise(pos.getX(i) * 2.1, pos.getZ(i) * 2.1 + pos.getY(i) * 1.7);
-    const snow = smoothstep(0.1, 0.55, ny + n * 0.35) * snowAmount;
+    const snow = smoothstep(0.35, 0.75, ny + n * 0.4) * snowAmount;
     c.copy(base).lerp(snowColor, snow);
     col[i * 3] = c.r;
     col[i * 3 + 1] = c.g;
@@ -79,7 +79,7 @@ export function makePineGeometry(): BufferGeometry {
       }
     }
     cone.translate(0, 2.0 + t * 1.45 + h / 2, 0);
-    parts.push(paint(cone, new Color(0.035, 0.075, 0.05), new Color(0.82, 0.86, 0.92), 0.9, 10 + t));
+    parts.push(paint(cone, new Color(0.03, 0.07, 0.045), new Color(0.8, 0.84, 0.9), 0.8, 10 + t));
   }
   const g = mergeGeometries(parts.map((p) => {
     p.deleteAttribute('uv');
@@ -246,5 +246,74 @@ export class Vegetation {
   get counts() {
     const p = this.placement;
     return { trees: p.trees.length, rocks: p.rocks.length, bushes: p.bushes.length, meshes: this.meshes.length };
+  }
+}
+
+/**
+ * Çam taçları için kamera engel sorgusu. Taç, tabanı ~2 m'de 2,1 m yarıçaplı, tepesi 9,6 m'de olan bir koni kabul edilir (ölçekle büyür).
+ * Fizik çarpıştırıcısı yalnızca gövdeyi kapsadığı için kamera dallara girmesin diye ayrıca kullanılır.
+ */
+export class FoliageQuery {
+  private readonly cell = 8;
+  private readonly res: number;
+  private readonly half: number;
+  private readonly start: Int32Array;
+  private readonly items: Int32Array;
+  private readonly trees: Placement[];
+
+  constructor(trees: Placement[], worldSize: number) {
+    this.trees = trees;
+    this.res = Math.ceil(worldSize / this.cell);
+    this.half = worldSize / 2;
+    const n = this.res * this.res;
+    const count = new Int32Array(n + 1);
+    const cellOf = (t: Placement) => {
+      const cx = Math.min(this.res - 1, Math.max(0, Math.floor((t.x + this.half) / this.cell)));
+      const cz = Math.min(this.res - 1, Math.max(0, Math.floor((t.z + this.half) / this.cell)));
+      return cz * this.res + cx;
+    };
+    for (const t of trees) count[cellOf(t) + 1]++;
+    for (let i = 0; i < n; i++) count[i + 1] += count[i];
+    this.start = count.slice();
+    this.items = new Int32Array(trees.length);
+    const fill = count.slice();
+    trees.forEach((t, i) => (this.items[fill[cellOf(t)]++] = i));
+  }
+
+  /** Nokta tacın içinde mi (pay: m). */
+  inside(x: number, y: number, z: number, margin: number): boolean {
+    const cx = Math.floor((x + this.half) / this.cell);
+    const cz = Math.floor((z + this.half) / this.cell);
+    for (let dz = -1; dz <= 1; dz++) {
+      const zz = cz + dz;
+      if (zz < 0 || zz >= this.res) continue;
+      for (let dx = -1; dx <= 1; dx++) {
+        const xx = cx + dx;
+        if (xx < 0 || xx >= this.res) continue;
+        const c = zz * this.res + xx;
+        for (let k = this.start[c]; k < this.start[c + 1]; k++) {
+          const t = this.trees[this.items[k]];
+          const s = t.scale;
+          const ly = (y - t.y) / s;
+          if (ly < 1.5 - margin / s || ly > 9.6 + margin / s) continue;
+          const r = (2.1 * Math.min(1, (9.6 - ly) / 7.6) + 0.05) * s + margin;
+          const ddx = x - t.x;
+          const ddz = z - t.z;
+          if (ddx * ddx + ddz * ddz < r * r) return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  /** from→to yolunun taçlara değmeden gidilebilen oranı (0..1). */
+  segment(fx: number, fy: number, fz: number, tx: number, ty: number, tz: number, margin: number): number {
+    const len = Math.hypot(tx - fx, ty - fy, tz - fz);
+    const n = Math.max(2, Math.ceil(len / 0.25));
+    for (let i = 1; i <= n; i++) {
+      const f = i / n;
+      if (this.inside(fx + (tx - fx) * f, fy + (ty - fy) * f, fz + (tz - fz) * f, margin)) return (i - 1) / n;
+    }
+    return 1;
   }
 }

@@ -52,7 +52,7 @@ void main() {
   // İnce yüksek bulut
   float c = noise3(d * vec3(3.0, 9.0, 3.0) + vec3(0.0, 0.0, 0.0)) * 0.6 + noise3(d * 11.0) * 0.4;
   float cloud = smoothstep(0.45, 0.85, c) * smoothstep(0.02, 0.25, d.y);
-  col = mix(col, uHorizon * 1.05 + uSunColor * pow(sd, 4.0) * 0.15, cloud * (0.35 + uOvercast * 0.6));
+  col = mix(col, uHorizon * 1.05 + uSunColor * pow(sd, 4.0) * 0.15, cloud * (0.12 + uOvercast * 0.8));
   // Kapalı hava: düz gri
   col = mix(col, uHorizon, uOvercast * 0.7);
   gl_FragColor = vec4(col, 1.0);

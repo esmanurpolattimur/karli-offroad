@@ -17,6 +17,7 @@ import {
   RawShaderMaterial,
   RGBAFormat,
   Scene,
+  Sphere,
   SrcColorFactor,
   UnsignedByteType,
   Vector2,
@@ -36,13 +37,15 @@ precision highp float;
 in vec2 position;
 in vec4 value;
 in vec2 coord; // x: -1..1 yanal, y: boyuna metre
+in vec2 lateral; // yanal birim vektör
 uniform vec3 uView; // merkez x, z, boyut
+uniform float uExtra; // kaba haritada en az bir piksel genişlik için ek yarı genişlik
 out vec4 vValue;
 out vec2 vCoord;
 void main() {
   vValue = value;
   vCoord = coord;
-  vec2 uv = (position - uView.xy) / uView.z;
+  vec2 uv = (position + lateral * coord.x * uExtra - uView.xy) / uView.z;
   gl_Position = vec4(uv * 2.0, 0.0, 1.0);
 }`;
 
@@ -107,6 +110,7 @@ export class TireTracks {
   private readonly pos = new Float32Array(MAX_QUADS * 4 * 2);
   private readonly val = new Float32Array(MAX_QUADS * 4 * 4);
   private readonly crd = new Float32Array(MAX_QUADS * 4 * 2);
+  private readonly lat = new Float32Array(MAX_QUADS * 4 * 2);
   private initialized = false;
   private fadeTimer = 0;
   /** Teker başına taşınan çamur (0..1), çamurdan çıkınca yavaşça azalır */
@@ -124,6 +128,9 @@ export class TireTracks {
     this.stampGeo.setAttribute('position', new BufferAttribute(this.pos, 2).setUsage(DynamicDrawUsage));
     this.stampGeo.setAttribute('value', new BufferAttribute(this.val, 4).setUsage(DynamicDrawUsage));
     this.stampGeo.setAttribute('coord', new BufferAttribute(this.crd, 2).setUsage(DynamicDrawUsage));
+    this.stampGeo.setAttribute('lateral', new BufferAttribute(this.lat, 2).setUsage(DynamicDrawUsage));
+    // position 2 bileşenli: sınır küresini elle ver (otomatik hesap NaN üretir)
+    this.stampGeo.boundingSphere = new Sphere(new Vector3(), 1e9);
     const idx: number[] = [];
     for (let q = 0; q < MAX_QUADS; q++) idx.push(q * 4, q * 4 + 1, q * 4 + 2, q * 4 + 2, q * 4 + 1, q * 4 + 3);
     this.stampGeo.setIndex(idx);
@@ -131,7 +138,7 @@ export class TireTracks {
       glslVersion: GLSL3,
       vertexShader: STAMP_VERT,
       fragmentShader: STAMP_FRAG,
-      uniforms: { uView: { value: new Vector3() }, uTread: { value: 1 } },
+      uniforms: { uView: { value: new Vector3() }, uTread: { value: 1 }, uExtra: { value: 0 } },
       blending: CustomBlending,
       blendEquation: MaxEquation,
       blendSrc: OneFactor,
@@ -242,7 +249,8 @@ export class TireTracks {
       }
       const s = w.surface;
       const soft = s.weights[0] + s.weights[1] + s.weights[2] + s.weights[5];
-      const depth = Math.min(1, w.sinkDepth / 0.42);
+      // Karda fiziksel batma küçük olsa da oluk okunabilir olsun: görsel ek derinlik
+      const depth = Math.min(1, (w.sinkDepth + visualRutExtra(s.weights)) / 0.42);
       const dirt = Math.min(1, this.mudCarry[i] * 0.9) * (1 - s.weights[3]);
       const compaction = Math.min(1, soft * 0.55 + (Math.abs(w.longSlip) > 2 ? 0.25 : 0));
       // Yanal yön
@@ -262,6 +270,8 @@ export class TireTracks {
         this.val[(base + k) * 4 + 3] = 1;
         this.crd[(base + k) * 2] = side;
         this.crd[(base + k) * 2 + 1] = al;
+        this.lat[(base + k) * 2] = nx;
+        this.lat[(base + k) * 2 + 1] = nz;
       };
       set(0, ax + nx * hw, az + nz * hw, 1, a0);
       set(1, ax - nx * hw, az - nz * hw, -1, a0);
@@ -278,12 +288,15 @@ export class TireTracks {
       (this.stampGeo.getAttribute('position') as BufferAttribute).needsUpdate = true;
       (this.stampGeo.getAttribute('value') as BufferAttribute).needsUpdate = true;
       (this.stampGeo.getAttribute('coord') as BufferAttribute).needsUpdate = true;
+      (this.stampGeo.getAttribute('lateral') as BufferAttribute).needsUpdate = true;
       this.stampMat.uniforms.uView.value.set(this.localCenter.x, this.localCenter.y, this.localSize);
       this.stampMat.uniforms.uTread.value = 1;
+      this.stampMat.uniforms.uExtra.value = 0;
       renderer.setRenderTarget(this.localA);
       renderer.render(this.stampScene, this.camera);
       this.stampMat.uniforms.uView.value.set(0, 0, TRACKS.mapSize);
       this.stampMat.uniforms.uTread.value = 0;
+      this.stampMat.uniforms.uExtra.value = (TRACKS.mapSize / TRACKS.globalRes) * 0.6;
       renderer.setRenderTarget(this.global);
       renderer.render(this.stampScene, this.camera);
     }
@@ -313,4 +326,9 @@ export class TireTracks {
     this.localB.dispose();
     this.global.dispose();
   }
+}
+
+/** Karda okunabilir oluk için görsel ek derinlik (m). Teker görseli de aynı miktar iner. */
+export function visualRutExtra(w: Float32Array): number {
+  return 0.05 * w[0] + 0.06 * w[1] + 0.02 * w[2];
 }
