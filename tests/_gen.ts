@@ -17,3 +17,4 @@ const names = ['packed','deep','mud','ice','rock','water']; const cnt = new Arra
 for (let i = 0; i < L.track.x.length; i++) cnt[sim.surfaces.dominant(L.track.x[i], L.track.z[i])]++;
 console.log('track surface mix', names.map((n, i) => n + ':' + (100 * cnt[i] / L.track.x.length).toFixed(0) + '%').join(' '));
 console.log('first mud zone s', L.mud[0].s, 'dist from spawn m', (L.mud[0].s - L.spawn.s));
+console.log('vegetation', sim.vegetation!.trees.length, 'trees', sim.vegetation!.rocks.length, 'rocks', sim.vegetation!.bushes.length, 'bushes');

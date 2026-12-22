@@ -4,6 +4,7 @@ import { PHYSICS, TERRAIN } from '../config.ts';
 import { Heightmap } from '../world/heightmap.ts';
 import { generateSurfaces, generateTerrain, SPAWN, type SurfaceExtras } from '../world/worldGen.ts';
 import { CH, SurfaceMap } from '../world/surfaceMap.ts';
+import { addVegetationColliders, placeVegetation, type VegetationPlacement } from '../world/vegetation.ts';
 import { VehiclePhysics, type DriveInput } from '../vehicle/vehiclePhysics.ts';
 
 export type TerrainOption = 'world' | 'flat' | ((hm: Heightmap) => void);
@@ -15,6 +16,7 @@ export class Simulation {
   readonly terrainCollider: RAPIER.Collider;
   readonly surfaces: SurfaceMap;
   extras: SurfaceExtras | null = null;
+  vegetation: VegetationPlacement | null = null;
   time = 0;
   steps = 0;
 
@@ -34,6 +36,8 @@ export class Simulation {
     if (terrain === 'world') {
       this.extras = generateSurfaces(hm, this.surfaces, TERRAIN.seed);
       this.addBoundaryWalls();
+      this.vegetation = placeVegetation(hm, this.extras.trackDF, this.extras.creekDF, TERRAIN.seed + 9);
+      addVegetationColliders(this.world, this.vegetation);
     }
     else this.surfaces.fillChannel(CH.rock);
     this.vehicle = new VehiclePhysics(this.world, hm, SPAWN);

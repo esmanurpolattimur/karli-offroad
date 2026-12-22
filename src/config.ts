@@ -144,6 +144,49 @@ export const TRACKS = {
   patchRes: 224,
 };
 
+export const VEGETATION = {
+  /** Yerleştirme ızgarası (m); her hücrede en fazla bir nesne */
+  treeSpacing: 6.5,
+  /** Çizim parçası boyutu (m), görünmeyen parçalar atlanır */
+  chunkSize: 128,
+  /** Bu ölçeğin altındaki kayalara çarpışma eklenmez */
+  rockColliderMinScale: 0.9,
+};
+
+export const ATMOSPHERE = {
+  /** Alçak kış güneşi: yükseklik ve yön (radyan) */
+  sunElevation: (13 * Math.PI) / 180,
+  sunAzimuth: (-145 * Math.PI) / 180,
+  sunColor: 0xffd9b0,
+  sunIntensity: 3.2,
+  hemiSky: 0x9fbbe6,
+  hemiGround: 0x5a5a62,
+  hemiIntensity: 0.75,
+  zenith: 0x4f78b0,
+  horizon: 0xc6d2de,
+  stormColor: 0x9aa4ae,
+  fogDensity: 0.0024,
+  fogDensityStorm: 0.016,
+  shadowSize: 90,
+  shadowMapSize: 2048,
+  exposure: 0.92,
+};
+
+export const WEATHER = {
+  /** Kar tanesi sayısı (Yüksek kalite), Orta/Düşük orantılı azalır */
+  flakes: 14000,
+  /** Kar kutusunun boyutu (m) */
+  box: [70, 34, 70] as [number, number, number],
+  /** Hava döngüsü (sn): hafif kar → tipi → dinme */
+  calmUntil: 70,
+  stormPeakAt: 300,
+  stormHoldUntil: 390,
+  calmAgainAt: 520,
+  minIntensity: 0.12,
+  windCalm: 2.5,
+  windStorm: 17,
+};
+
 export const CAMERA = {
   transitionTime: 0.4,
   chase: {
