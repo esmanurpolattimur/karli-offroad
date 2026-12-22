@@ -207,3 +207,26 @@ export const CAMERA = {
   near: 0.05,
   far: 2400,
 };
+
+export const AUDIO = {
+  master: 0.8,
+  /** İç mekân alçak geçiren kesim frekansları (Hz): cam kapalı / açık; dışarıda filtre açık. */
+  interiorCutoff: 950,
+  interiorCutoffWindowOpen: 3200,
+  exteriorCutoff: 14000,
+  engine: { gain: 0.32, idleGain: 0.55, cylinders: 4 },
+  surface: { gain: 0.5 },
+  wind: { gain: 0.5, windowOpenBoost: 2.6 },
+  /** Süspansiyon darbe eşiği (m/s sıkışma hızı artışı). */
+  thumpThreshold: 0.9,
+  /** Gövde çarpması: yatay yavaşlama eşiği (m/s²). */
+  crashDecel: 22,
+};
+
+/** Grafik kalite kademeleri. */
+export const QUALITY = {
+  low: { pixelRatio: 1.0, shadowMap: 1024, particles: 0.45, shadows: true, label: 'Düşük' },
+  medium: { pixelRatio: 1.5, shadowMap: 2048, particles: 0.8, shadows: true, label: 'Orta' },
+  high: { pixelRatio: 2.0, shadowMap: 4096, particles: 1.0, shadows: true, label: 'Yüksek' },
+} as const;
+export type QualityLevel = keyof typeof QUALITY;

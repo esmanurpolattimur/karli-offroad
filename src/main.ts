@@ -1,7 +1,7 @@
 // Başlatma ve oyun döngüsü.
 import RAPIER from '@dimforge/rapier3d-compat';
-import { ACESFilmicToneMapping, Color, PCFShadowMap, PerspectiveCamera, Scene, SRGBColorSpace, Vector2, WebGLRenderer, type Vector3 } from 'three';
-import { ATMOSPHERE, CAMERA, PHYSICS, SURFACE_NAMES, TERRAIN } from './config.ts';
+import { ACESFilmicToneMapping, Color, PCFShadowMap, PerspectiveCamera, Scene, SRGBColorSpace, Vector2, Vector3, WebGLRenderer } from 'three';
+import { ATMOSPHERE, CAMERA, PHYSICS, QUALITY, SURFACE_NAMES, TERRAIN } from './config.ts';
 import { Input } from './core/input.ts';
 import { Simulation } from './core/simulation.ts';
 import { clamp } from './core/noise.ts';
@@ -16,11 +16,17 @@ import { KIND_MUD, KIND_STONE, WheelParticles } from './effects/wheelParticles.t
 import { WindshieldDirt } from './effects/windshieldDirt.ts';
 import { FaceLayer } from './effects/faceLayer.ts';
 import { BodyDirt } from './effects/bodyDirt.ts';
+import { AudioEngine } from './audio/audioEngine.ts';
+import { Hud, Menu, type MenuAction } from './ui/ui.ts';
+import { formatTime, loadSettings, type Settings } from './ui/settings.ts';
+import { Parkur, CHECKPOINT_COUNT } from './core/parkur.ts';
+import { CheckpointGates } from './world/checkpointGates.ts';
 
 async function start(): Promise<void> {
   const app = document.getElementById('app')!;
   const renderer = new WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
+  const settings = loadSettings();
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, QUALITY[settings.quality].pixelRatio));
   renderer.setSize(window.innerWidth, window.innerHeight);
   renderer.outputColorSpace = SRGBColorSpace;
   renderer.toneMapping = ACESFilmicToneMapping;
@@ -59,15 +65,23 @@ async function start(): Promise<void> {
   let windowOpen = 0;
   let windowTarget = 0;
   let pendingFace = -1;
+  const audio = new AudioEngine();
   events.add({
     faceHit: (_k, strength) => {
+      // Aynı karede: irkilme, göz kırpma/bulanıklık, boğuk şlap
       face.flinch(strength);
       rig.shake.kick(0.6 + strength);
+      audio.faceSplat(strength);
+      input.rumble(0.3, 0.6, 120);
     },
-    glassHit: (_k, strength) => {
+    glassHit: (k, strength) => {
       if (rig.inside) rig.shake.kick(0.15 * strength);
+      audio.glassSplat(k, strength, rig.inside);
     },
+    wiperStroke: () => audio.wiper(),
+    washer: () => audio.washer(),
     wheelSplash: (kind, strength) => {
+      audio.splash(kind, strength, rig.inside);
       // Çok sert girişte cam kapalıyken bile yüze çamur gelir (yaklaşık 120 ms sonra)
       if (kind === 'mud' && strength > 0.9 && windowOpen < 0.5 && rig.inside) pendingFace = 0.12;
       if (rig.blend === 0 && strength > 0.4) face.lensDrop(1 + Math.floor(strength * 2));
@@ -104,37 +118,122 @@ async function start(): Promise<void> {
   /** Test ve hata ayıklama için dışarıdan sürüş girdisi. */
   const autopilot = { enabled: false, input: { throttle: 0, brake: 0, steer: 0, handbrake: false } as DriveInput };
 
-  const hud = document.createElement('div');
-  hud.style.cssText = 'position:fixed;left:16px;bottom:14px;color:#eef4fa;font:600 15px system-ui;text-shadow:0 1px 3px #0008;pointer-events:none';
-  document.body.appendChild(hud);
+  const hud = new Hud();
+  const toast = (msg: string) => hud.toast(msg);
+  hud.setVisible(false);
 
-  const toastEl = document.createElement('div');
-  toastEl.style.cssText = 'position:fixed;left:50%;top:18%;transform:translateX(-50%);color:#fff;font:600 18px system-ui;text-shadow:0 1px 4px #000a;transition:opacity .4s;opacity:0;pointer-events:none';
-  document.body.appendChild(toastEl);
-  let toastTimer = 0;
-  function toast(msg: string): void {
-    toastEl.textContent = msg;
-    toastEl.style.opacity = '1';
-    clearTimeout(toastTimer);
-    toastTimer = window.setTimeout(() => (toastEl.style.opacity = '0'), 1600);
+  // --- Parkur modu ---
+  const layout = getLayout();
+  const parkur = new Parkur(layout.track, layout.spawn.s + 12, (x, z) => {
+    const d = sim.surfaces.dominant(x, z);
+    return d === 2 || d === 5;
+  });
+  const gates = new CheckpointGates(scene, sim.heightmap, parkur.gates, parkur.start);
+
+  // --- Ayarlar ---
+  function applySettings(st: Settings): void {
+    const q = QUALITY[st.quality];
+    const pr = Math.min(window.devicePixelRatio, q.pixelRatio);
+    if (Math.abs(renderer.getPixelRatio() - pr) > 1e-3) {
+      renderer.setPixelRatio(pr);
+      onResize();
+    }
+    world.atmosphere.setShadowResolution(q.shadowMap);
+    particles.budget = q.particles;
+    audio.setVolume(st.volume);
+    rig.shake.amount = st.cameraShake;
+    face.reduced = st.reducedFace;
   }
 
-  window.addEventListener('resize', () => {
+  // --- Menü ve duraklatma ---
+  let paused = true;
+  let pausedAt = -1e9;
+  let pausedFrameDrawn = false;
+  let lockedOnce = false;
+  function play(a: MenuAction): void {
+    audio.start();
+    if (a === 'free') {
+      parkur.stop();
+    } else if (a === 'parkur') {
+      sim.vehicle.placeAt(parkur.spawn.x, parkur.spawn.z, parkur.spawn.heading);
+      chase.snap();
+      parkur.begin();
+    }
+    menu.hide();
+    menu.showHintOnce();
+    hud.setVisible(true);
+    paused = false;
+    audio.setPaused(false);
+    input.requestPointerLock();
+    last = performance.now();
+  }
+  function pause(): void {
+    if (paused) return;
+    paused = true;
+    pausedAt = performance.now();
+    pausedFrameDrawn = true;
+    audio.setPaused(true);
+    menu.setBest(parkur.best, parkur.state !== 'off');
+    menu.show();
+    if (document.pointerLockElement) document.exitPointerLock();
+  }
+  const menu = new Menu(settings, { onAction: play, onSettings: applySettings });
+  menu.setBest(parkur.best, false);
+  document.addEventListener('pointerlockchange', () => {
+    if (document.pointerLockElement) lockedOnce = true;
+    // Esc ile fare kilidi bırakılınca oyun duraklar
+    else if (lockedOnce && !paused) pause();
+  });
+  // Tarayıcı kuralı: ses ilk etkileşimde başlar
+  window.addEventListener('pointerdown', () => audio.start(), { once: true });
+  window.addEventListener('keydown', () => audio.start(), { once: true });
+
+  function onResize(): void {
     renderer.setSize(window.innerWidth, window.innerHeight);
     renderer.getDrawingBufferSize(bufferSize);
     glass.resize(bufferSize.x, bufferSize.y);
     face.resize(bufferSize.x, bufferSize.y);
     camera.aspect = window.innerWidth / window.innerHeight;
     camera.updateProjectionMatrix();
-  });
+  }
+  window.addEventListener('resize', onResize);
+  applySettings(settings);
+  const tiltF = new Vector3();
+  const tiltR = new Vector3();
+  const hudData = { speedKmh: 0, gear: 1, lowRange: false, diffLock: false, surface: '', pitch: 0, roll: 0, inside: false };
 
   let lightsOn = false;
+  let lastCount = -1;
   let last = performance.now();
   let acc = 0;
   function frame(now: number): void {
-    const dt = Math.min((now - last) / 1000, 0.1);
+    const dt = clamp((now - last) / 1000, 0, 0.1);
     last = now;
     input.poll();
+    if (input.pressed('Escape') || input.padButtonPressed(9)) {
+      // Fare kilidi Esc ile bırakıldıysa aynı Esc menüyü hemen kapatmasın
+      if (paused && now - pausedAt < 400) {
+        // yok say
+      } else if (paused) {
+        if (menu.started) play('resume');
+      } else pause();
+    }
+    if (paused) {
+      // Menü arkasında sahne görünsün: duraklatılmışken yalnızca ilk karede çiz
+      if (!pausedFrameDrawn) {
+        pausedFrameDrawn = true;
+        view.update(sim.vehicle, 1);
+        rig.update(0.016, view.root.position, view.root.quaternion, sim.vehicle);
+        camera.position.copy(rig.pose.position);
+        camera.quaternion.copy(rig.pose.quaternion);
+        world.update(renderer, scene, 0, camera.position, sim.vehicle, view.root.position, renderer.getPixelRatio() * window.innerHeight / 900);
+        renderer.render(scene, camera);
+      }
+      input.clearPressed();
+      input.consumeMouse();
+      requestAnimationFrame(frame);
+      return;
+    }
 
     if (autopilot.enabled) Object.assign(drive, autopilot.input);
     else {
@@ -145,20 +244,27 @@ async function start(): Promise<void> {
       drive.steer = clamp((right ? 1 : 0) - (left ? 1 : 0) + input.padSteer, -1, 1);
       drive.handbrake = input.isDown('Space') || input.padHandbrake;
     }
-    if (input.pressed('KeyR')) sim.vehicle.reset();
-    if (input.pressed('KeyQ')) toast(sim.vehicle.toggleRange());
-    if (input.pressed('KeyX')) toast(sim.vehicle.toggleDiffLock());
-    if (input.pressed('KeyC')) {
+    // Parkur geri sayımı: araç bekletilir
+    if (parkur.holding) {
+      drive.throttle = 0;
+      drive.brake = 0;
+      drive.handbrake = true;
+    }
+    // Gamepad düğmeleri: 0 A, 1 B, 2 X, 3 Y, 4 LB, 5 RB, 8 Back, 12–15 yön tuşları
+    if (input.pressed('KeyR') || input.padButtonPressed(8)) sim.vehicle.reset();
+    if (input.pressed('KeyQ') || input.padButtonPressed(4)) toast(sim.vehicle.toggleRange());
+    if (input.pressed('KeyX') || input.padButtonPressed(5)) toast(sim.vehicle.toggleDiffLock());
+    if (input.pressed('KeyC') || input.padButtonPressed(3)) {
       if (rig.toggle() === 'chase') face.clearFace();
     }
-    if (input.pressed('KeyV')) toast(glass.toggleWipers() ? 'Silecekler açık' : 'Silecekler kapalı');
-    if (input.pressed('KeyF')) glass.washer();
-    if (input.pressed('KeyE')) face.startWipe();
-    if (input.pressed('KeyG')) {
+    if (input.pressed('KeyV') || input.padButtonPressed(2)) toast(glass.toggleWipers() ? 'Silecekler açık' : 'Silecekler kapalı');
+    if (input.pressed('KeyF') || input.padButtonPressed(15)) glass.washer();
+    if (input.pressed('KeyE') || input.padButtonPressed(1)) face.startWipe();
+    if (input.pressed('KeyG') || input.padButtonPressed(13)) {
       windowTarget = windowTarget > 0.5 ? 0 : 1;
       toast(windowTarget > 0.5 ? 'Yan cam açılıyor' : 'Yan cam kapanıyor');
     }
-    if (input.pressed('KeyL')) {
+    if (input.pressed('KeyL') || input.padButtonPressed(12)) {
       lightsOn = !lightsOn;
       view.model.setHeadlights(lightsOn);
       toast(lightsOn ? 'Farlar açık' : 'Farlar kapalı');
@@ -176,7 +282,7 @@ async function start(): Promise<void> {
 
     const v = sim.vehicle;
     view.update(v, alpha);
-    rig.look(input.mouseDX, input.mouseDY, 1);
+    rig.look(input.mouseDX + input.padLookX * 14, input.mouseDY + input.padLookY * 10, settings.mouseSensitivity);
     input.consumeMouse();
     rig.update(dt, view.root.position, view.root.quaternion, v);
     camera.position.copy(rig.pose.position);
@@ -193,8 +299,46 @@ async function start(): Promise<void> {
     world.update(renderer, scene, dt, camera.position, v, view.root.position, renderer.getPixelRatio() * window.innerHeight / 900);
 
     const d = v.drivetrain;
-    const under = SURFACE_NAMES[sim.surfaces.dominant(v.pos.x, v.pos.z)];
-    hud.textContent = `${v.speedKmh.toFixed(0)} km/s · ${d.gear < 0 ? 'G' : d.gear}. vites · ${d.rpm.toFixed(0)} d/dk · ${d.lowRange ? '4L' : '4H'}${d.diffLock ? ' · KİLİT' : ''} · ${under}`;
+    tiltF.set(0, 0, 1).applyQuaternion(v.quat);
+    tiltR.set(1, 0, 0).applyQuaternion(v.quat);
+    hudData.speedKmh = v.speedKmh;
+    hudData.gear = d.gear;
+    hudData.lowRange = d.lowRange;
+    hudData.diffLock = d.diffLock;
+    hudData.surface = SURFACE_NAMES[sim.surfaces.dominant(v.pos.x, v.pos.z)];
+    hudData.pitch = Math.asin(clamp(tiltF.y, -1, 1));
+    hudData.roll = Math.asin(clamp(tiltR.y, -1, 1));
+    hudData.inside = rig.inside;
+    hud.update(dt, hudData);
+
+    // Parkur
+    const ev = parkur.update(dt, v.pos.x, v.pos.z);
+    if (parkur.state === 'countdown') {
+      const n = Math.ceil(parkur.countdown);
+      if (n !== lastCount) {
+        hud.big(String(n), 0.9);
+        lastCount = n;
+      }
+    } else lastCount = -1;
+    if (ev === 'go') hud.big('BAŞLA!', 1);
+    else if (ev === 'checkpoint') hud.toast(`Kontrol noktası ${parkur.next}/${CHECKPOINT_COUNT} · ${formatTime(parkur.time)}`);
+    else if (ev === 'finish') {
+      hud.big(parkur.newRecord ? `Yeni rekor! ${formatTime(parkur.lastTime)}` : formatTime(parkur.lastTime), 4);
+      menu.setBest(parkur.best, true);
+    }
+    gates.update(parkur.state !== 'off', parkur.next, now / 1000);
+    if (parkur.state === 'off') hud.setRace(null);
+    else {
+      const bestTxt = parkur.best !== null ? `En iyi ${formatTime(parkur.best)}` : 'En iyi —';
+      const cp = parkur.state === 'finished' ? 'Bitti · Esc ile yeniden başlat' : parkur.next < CHECKPOINT_COUNT ? `Kontrol noktası ${parkur.next + 1}/${CHECKPOINT_COUNT}` : 'Bitişe sür';
+      hud.setRace(`${formatTime(parkur.state === 'finished' ? parkur.lastTime : parkur.time)}<small>${cp} · ${bestTxt}</small>`);
+    }
+
+    // Ses ve titreşim
+    audio.update(dt, v, rig.inside, windowOpen, world.weather.windSpeed);
+    let imp = 0;
+    for (const w of v.wheels) imp = Math.max(imp, w.impact);
+    if (imp > 1.2) input.rumble(Math.min(1, imp / 5), 0.2, 90);
     // Çamur: parçacıklar, cam maskesi, gövde kiri, yüz katmanı
     const weather = world.weather;
     particles.update(dt, v, view.root.position, view.root.quaternion, weather.wind);
@@ -239,7 +383,11 @@ async function start(): Promise<void> {
   }
   requestAnimationFrame(frame);
 
-  if (import.meta.env.DEV) (window as unknown as Record<string, unknown>).__game = { sim, autopilot, renderer, scene, camera, world, chase, rig, view, particles, glass, face, bodyDirt, events, layout: getLayout() };
+  if (import.meta.env.DEV) {
+    (window as unknown as Record<string, unknown>).__game = { sim, autopilot, renderer, scene, camera, world, chase, rig, view, particles, glass, face, bodyDirt, events, audio, hud, menu, parkur, play, pause, layout };
+    // Test betikleri için: ?auto ile menüyü atla
+    if (new URLSearchParams(location.search).has('auto')) play('free');
+  }
 }
 
 start().catch((e) => {

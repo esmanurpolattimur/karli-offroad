@@ -16,13 +16,15 @@ export class Input {
   private padPrev: boolean[] = [];
   private padPressed = new Set<number>();
   hasPad = false;
+  private pad: Gamepad | null = null;
+  private rumbleUntil = 0;
 
   private readonly canvas: HTMLElement;
 
   constructor(canvas: HTMLElement) {
     this.canvas = canvas;
     window.addEventListener('keydown', (e) => {
-      if (e.code === 'F3' || e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault();
+      if (e.code === 'F3' || e.code === 'Space' || e.code.startsWith('Arrow') || e.code === 'Tab') e.preventDefault();
       if (!this.down.has(e.code)) this.pressedQueue.add(e.code);
       this.down.add(e.code);
     });
@@ -70,6 +72,7 @@ export class Input {
     let pad: Gamepad | null = null;
     for (const p of pads) if (p && p.connected) pad = p;
     this.hasPad = !!pad;
+    this.pad = pad;
     if (!pad) {
       this.padThrottle = this.padBrake = this.padSteer = this.padLookX = this.padLookY = 0;
       this.padHandbrake = false;
@@ -87,6 +90,16 @@ export class Input {
       if (p && !this.padPrev[i]) this.padPressed.add(i);
       this.padPrev[i] = p;
     }
+  }
+
+  /** Gamepad titreşimi (varsa). strong/weak 0..1. Çok sık çağrıyı süzer. */
+  rumble(strong: number, weak: number, ms: number): void {
+    const act = (this.pad as (Gamepad & { vibrationActuator?: { playEffect?: (t: string, p: object) => Promise<unknown> } }) | null)?.vibrationActuator;
+    if (!act?.playEffect) return;
+    const now = performance.now();
+    if (now < this.rumbleUntil - ms * 0.5) return;
+    this.rumbleUntil = now + ms;
+    act.playEffect('dual-rumble', { duration: ms, strongMagnitude: Math.min(1, strong), weakMagnitude: Math.min(1, weak) }).catch(() => undefined);
   }
 
   /** Fare hareketini tüketir. */
