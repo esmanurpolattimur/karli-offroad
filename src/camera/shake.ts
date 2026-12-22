@@ -14,6 +14,13 @@ export class PhysicsShake {
   private pitchVel = 0;
   private rollVel = 0;
 
+  /** Ani irkilme (yüze çamur, cama sert çarpma): aynı karede. */
+  kick(strength: number): void {
+    this.vel.y -= 0.35 * strength * this.amount;
+    this.pitchVel -= 0.5 * strength * this.amount;
+    this.vel.z -= 0.25 * strength * this.amount;
+  }
+
   update(dt: number, v: VehiclePhysics): void {
     // Yay sert: kararlılık için küçük alt adımlar
     const n = Math.max(1, Math.ceil(dt / 0.008));

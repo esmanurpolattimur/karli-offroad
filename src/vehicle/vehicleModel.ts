@@ -341,8 +341,6 @@ export class VehicleModel {
       mg.rotation.y = Math.PI;
       this.body.add(mg);
     }
-    // Silecek kolları (dinlenme konumu)
-    for (const x of [0.38, -0.25]) trim.push(barBetween(new Vector3(x, 0.07, 0.95), new Vector3(x - 0.5, 0.09, 0.97), 0.02, 0.015));
     add(merged(trim), M.trim);
     // Çamurluk içi (koyu astar): kemer boyunca açık yarım silindir, içten görülür
     const liners: BufferGeometry[] = [];
